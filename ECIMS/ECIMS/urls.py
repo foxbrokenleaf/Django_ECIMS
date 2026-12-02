@@ -31,6 +31,7 @@ urlpatterns = [
     path("components/", include("components.urls")),
     path("requisitions/", include("requisitions.urls")),
     path("labels/", include("labels.urls")),
+    path("api/v1/", include("api.urls")),
     path("admin/", admin.site.urls),
 ]
 

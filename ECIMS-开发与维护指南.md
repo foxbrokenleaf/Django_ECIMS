@@ -25,7 +25,8 @@
 10. [测试与调试](#10-测试与调试)
 11. [常见坑与约定](#11-常见坑与约定)
 12. [变更检查清单](#12-变更检查清单)
-13. [附录：常用命令](#13-附录常用命令)
+13. [移动端 API 与二次开发](#13-移动端-api-与二次开发)
+14. [附录：常用命令](#14-附录常用命令)
 
 ---
 
@@ -44,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 18 秒，144 个用例）
+# 跑全部测试（约 26 秒，185 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -100,6 +101,7 @@ Django_ECIMS/
 │   │   ├── urls.py
 │   │   ├── admin.py
 │   │   ├── jinja2_env.py         # Jinja2 全局函数与过滤器
+│   │   ├── services.py           # 库存变动服务（网页与 API 共用）
 │   │   ├── jinja2/
 │   │   │   ├── base.html         # ★ 全站基模板
 │   │   │   └── components/*.html # 品类/元件页面
@@ -108,14 +110,23 @@ Django_ECIMS/
 │   ├── requisitions/             # 入库申请 / 使用申请 / 报损申请
 │   │   ├── models.py  forms.py  views.py  urls.py  admin.py  tests.py
 │   │   └── jinja2/requisitions/*.html
-│   └── labels/                   # 标签模板、打印、扫码、Excel 导出
-│       ├── models.py  forms.py  views.py  urls.py  admin.py
-│       ├── services.py           # 版面计算 + dtpweb 打印封装
-│       ├── exports.py            # openpyxl 导出
-│       ├── tests.py
-│       └── jinja2/labels/*.html
+│   ├── labels/                   # 标签模板、打印、扫码、Excel 导出
+│   │   ├── models.py  forms.py  views.py  urls.py  admin.py
+│   │   ├── services.py           # 版面计算 + dtpweb 打印封装
+│   │   ├── exports.py            # openpyxl 导出
+│   │   ├── tests.py
+│   │   └── jinja2/labels/*.html
+│   └── api/                      # 移动端 JSON API（/api/v1/）
+│       ├── models.py             # ApiToken 访问令牌
+│       ├── auth.py               # Bearer Token 校验
+│       ├── serializers.py        # JSON 输出结构
+│       ├── views.py  urls.py
+│       ├── migrations/
+│       └── tests.py
 └── ECIMS-开发与维护指南.md        # 本文档
 ```
+
+> 移动端接口的完整说明见 [ECIMS-移动端API文档.md](ECIMS-移动端API文档.md)。
 
 ### 2.3 应用职责
 
@@ -125,6 +136,7 @@ Django_ECIMS/
 | `components` | 品类树、元件档案、库存流水；**全站基模板与 Jinja2 助手也放在这里** | `/components/` |
 | `requisitions` | 入库申请、使用申请、报损申请的提交与审批 | `/requisitions/inbound/` 等 |
 | `labels` | 标签模板维护、预览、批量打印、扫码查询、Excel 导出 | `/labels/` |
+| `api` | 移动端 JSON API：Token 登录、品类/元件查询、扫码、库存流水、出入库 | `/api/v1/` |
 
 > 新增应用时不要忘记在 `ECIMS/settings.py` 的 `INSTALLED_APPS` 中注册，
 > 模板放进 `<app>/jinja2/<app>/` 目录（详见第 8 章）。
@@ -308,6 +320,31 @@ def some_view(request):
 
 判断审批人用 `user.is_staff or user.is_superuser`（见 `requisitions/views.py::_is_approver`）。
 
+### 4.7 移动端 API
+
+`/api/v1/` 是给移动端、第三方客户端使用的 JSON API（与网页共用模型和库存
+规则）。除接口索引和登录外，都需要请求头：
+
+```
+Authorization: Bearer <token>
+```
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/` | 接口索引 |
+| POST | `/api/v1/auth/login/` | 登录换取 token |
+| POST | `/api/v1/auth/logout/` | 吊销当前 token |
+| GET | `/api/v1/auth/me/` | 当前用户 |
+| GET | `/api/v1/categories/` | 品类列表 |
+| GET | `/api/v1/components/` | 元件列表/搜索（支持 UUID） |
+| GET | `/api/v1/components/<id>/` | 元件详情 + 最近流水 |
+| GET | `/api/v1/components/uid/<uuid>/` | 按 UUID 查询（扫码） |
+| GET | `/api/v1/components/<id>/stock-records/` | 库存流水分页 |
+| POST | `/api/v1/components/<id>/stock/` | 登记出入库/盘点 |
+
+完整的请求/响应示例、错误码和移动端接入建议见
+[ECIMS-移动端API文档.md](ECIMS-移动端API文档.md)，实现思路见第 13 章。
+
 ---
 
 ## 5. 数据模型
@@ -398,13 +435,30 @@ def some_view(request):
 `LabelPrintRecord`：每次打印按元件落一条记录，保存元件名称/型号/UID 快照，
 即使元件后来被删除仍可追溯。`batch_id` 标识同一次提交。
 
-### 5.6 迁移文件
+### 5.6 ApiToken（API 访问令牌）
+
+`ECIMS/api/models.py`
+
+| 字段 | 说明 |
+| --- | --- |
+| `user` | 令牌所属用户，级联删除 |
+| `key_hash` | 令牌的 SHA-256 摘要（明文只在登录响应返回一次，唯一） |
+| `created_at` / `last_used_at` | 创建时间、最近调用时间 |
+| `expires_at` | 过期时间；`settings.API_TOKEN_TTL_DAYS` 控制，0 表示不过期 |
+
+- 登录 `POST /api/v1/auth/login/` 时颁发；
+- 退出登录删除当前记录，即吊销；
+- 后台「API 访问令牌」只读展示，可手工删除吊销；
+- 判断逻辑在 `api/auth.py::get_request_token()`。
+
+### 5.7 迁移文件
 
 | 应用 | 当前迁移 |
 | --- | --- |
 | components | `0001_initial` → `0002_component_uid` → `0003_alter_component_uid` |
 | requisitions | `0001_initial` → `0002_…` → `0003_…` → `0004_damageapply_related_outbound` |
 | labels | `0001_initial` → `0002_…gap…` |
+| api | `0001_initial`（ApiToken） |
 
 `0003_alter_component_uid` 只是把 `uid` 的表单属性（可编辑、可留空、帮助文本）
 同步到迁移状态，**不改变数据库列**；仍建议执行一次 `migrate` 记录状态。
@@ -416,19 +470,22 @@ def some_view(request):
 ### 6.1 库存只走流水
 
 `Component.stock_quantity` 是为查询方便保留的冗余字段，真实数据以
-`StockRecord` 为准。目前只有三处会修改它：
+`StockRecord` 为准。目前有三类入口会修改它：
 
 1. **新增元件**（`components/views.py::component_create`）：
    表单里的「初始入库数量」> 0 时创建一条 `IN` 流水，并同步库存；
-2. **手动登记出入库**（`components/views.py::component_stock`）：
-   `transaction.atomic()` + `select_for_update()` 锁行，先校验扣减后不为负，
-   再写 `StockRecord` 并更新 `stock_quantity`；
+2. **登记出入库**（网页 `components/views.py::component_stock` 与移动端
+   `api/views.py::component_stock`）：两者共用
+   `components/services.py::register_stock_movement()`，由它统一做
+   `transaction.atomic()` + `select_for_update()` 锁行、校验扣减后不为负、
+   写 `StockRecord` 并更新 `stock_quantity`；
 3. **审批通过**（`requisitions/views.py::review_apply`）：
    入库申请 `+quantity`（IN）、使用申请 `-quantity`（OUT）、
    报损申请 `-quantity`（ADJUST），同样加锁校验。
 
 > 新增任何库存变动功能时，必须沿用「事务 + 锁行 + 写流水 + 同步冗余字段」的
-> 模式，不要直接改 `stock_quantity`，否则库存与流水会对不上。
+> 模式，优先复用 `register_stock_movement()`，不要直接改 `stock_quantity`，
+> 否则库存与流水会对不上。
 
 ### 6.2 申请单流转
 
@@ -588,7 +645,9 @@ external_code = models.CharField("外部编码", max_length=64, blank=True, db_i
 - 大小写不敏感（`uuid.UUID` 会统一规范化）；
 - 输入的不是合法 UUID 时按普通关键词处理，不会报错；
 - 输入的 UUID 不存在时，列表显示「没有符合条件的元件」；
-- 手机扫标签二维码仍走 `/labels/scan/<uuid>/`，直接打开该元件的扫码页。
+- 手机扫标签二维码仍走 `/labels/scan/<uuid>/`，直接打开该元件的扫码页；
+- 移动端 App 可调用 `GET /api/v1/components/uid/<uid>/` 获取同一元件
+  的 JSON 数据（见第 13 章）。
 
 实现位置：`components/models.py::component_keyword_q()`。它把
 「名称 / 型号 / 参数值 / 制造商 / 封装」的模糊匹配与「合法 UUID 精确匹配」
@@ -1079,6 +1138,8 @@ class SupplierViewTests(TestCase):
 | 8 | `labels/services.py` | 若标签上要打印，在 `build_label_layout()` 中 `add_line(...)`；同时给 `LabelTemplate` 加开关字段（见 9.5） |
 | 9 | `components/jinja2/components/component_list.html` | 如果列表要展示 |
 | 10 | `components/tests.py` | 表单测试数据、详情页断言等 |
+| 11 | `api/serializers.py` | 如果移动端也要这个字段，在 `component_payload()` 中补上 |
+| 12 | `api/tests.py` | API 输出字段/筛选的断言（按需） |
 
 注意事项：
 
@@ -1152,33 +1213,29 @@ if self.instance.pk:
 
 ### 9.4 修改库存逻辑
 
-务必遵守 6.1 的模式。模板：
+务必遵守 6.1 的模式。优先复用 `components/services.py`，不要自己再写一遍
+事务和锁行：
 
 ```python
-from django.db import transaction
-from components.models import Component, StockRecord
+from components.services import InsufficientStock, register_stock_movement
 
-with transaction.atomic():
-    locked = Component.objects.select_for_update().get(pk=component.pk)
-    delta = -quantity              # 出库为负
-    quantity_after = locked.stock_quantity + delta
-    if quantity_after < 0:
-        messages.error(request, "库存不足")
-        return redirect(...)
-
-    StockRecord.objects.create(
-        component=locked,
+try:
+    record, locked = register_stock_movement(
+        component,
         record_type=StockRecord.RecordType.OUT,
-        quantity=delta,
-        quantity_after=quantity_after,
-        unit_price=locked.reference_price,
-        source_type="custom_source",   # 便于追溯来源
+        signed_quantity=-quantity,       # 出库为负
+        unit_price=locked_price,
+        source_type="custom_source",     # 便于追溯来源
         source_id=obj.pk,
         operator=request.user,
     )
-    locked.stock_quantity = quantity_after
-    locked.save(update_fields=["stock_quantity", "updated_at"])
+except InsufficientStock as exc:
+    messages.error(request, str(exc))
+    return redirect(...)
 ```
+
+如果确实需要自定义逻辑（例如特殊来源单），也必须保留
+`transaction.atomic()` + `select_for_update()` + 写流水 + 同步库存这四步。
 
 不要做的事：
 
@@ -1267,7 +1324,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**144 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**185 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1276,6 +1333,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 | `components/tests.py` | Jinja2 助手、品类/元件页面、筛选、增改停用、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出、扫码 |
+| `api/tests.py` | Token 认证、元件查询/扫码、品类、库存流水、出入库接口 |
 | `accounts/tests.py` | 登录/退出/权限 |
 
 ### 10.3 写测试的常用套路
@@ -1385,6 +1443,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 
 - [ ] 模型改动已 `makemigrations` + `migrate`，`makemigrations --check --dry-run` 输出 `No changes detected`
 - [ ] 表单、详情页、列表页、admin、导出、标签等所有触点已同步（参考 9.1 表格）
+- [ ] 如果移动端需要新字段，`api/serializers.py` 与 API 文档已同步
 - [ ] 权限：新页面有 `@login_required`，敏感操作有角色判断，导航按钮按角色显示
 - [ ] 库存改动走事务 + 锁行 + `StockRecord`，并更新 `stock_quantity`
 - [ ] UID / 业务编号等唯一字段：留空自动生成、手填校验、重复有友好提示
@@ -1396,7 +1455,87 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 
 ---
 
-## 13. 附录：常用命令
+## 13. 移动端 API 与二次开发
+
+### 13.1 已有能力
+
+项目内置 `/api/v1/` JSON API，**不依赖 DRF / JWT 等额外包**，用 Django
+原生 `JsonResponse` + Token 实现，适合直接给 Android/iOS/小程序使用：
+
+- Token 登录 / 退出 / 当前用户；
+- 品类列表；
+- 元件列表与搜索（复用 `component_keyword_q`，支持 UUID）、详情、
+  按 UUID 查询（扫码）、库存流水；
+- 出入库/盘点登记（复用 `StockAdjustForm` 与 `register_stock_movement`）。
+
+30 秒试一下：
+
+```powershell
+cd F:\Django_proj\Django_ECIMS\ECIMS
+..\django\Scripts\python.exe manage.py runserver 0.0.0.0:8000
+
+$body = @{ username = "admin"; password = "你的密码" } | ConvertTo-Json
+$login = Invoke-RestMethod -Method Post `
+    -Uri "http://127.0.0.1:8000/api/v1/auth/login/" `
+    -ContentType "application/json" -Body $body
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
+    -Headers @{ Authorization = "Bearer $($login.token)" }
+```
+
+### 13.2 代码位置
+
+| 文件 | 作用 |
+| --- | --- |
+| `api/models.py` | `ApiToken`：只存 SHA-256 摘要，支持过期时间 |
+| `api/auth.py` | 解析 `Authorization: Bearer`，校验用户/过期，注入 `request.user` |
+| `api/views.py` | 接口实现、JSON 解析、分页、错误码 |
+| `api/serializers.py` | 元件/品类/流水/用户的 JSON 结构 |
+| `api/urls.py` | `/api/v1/` 路由 |
+| `api/admin.py` | 令牌后台（只读，删除即吊销） |
+| `api/tests.py` | 37 个接口测试 |
+| `components/services.py` | 库存变动服务（网页与 API 共用） |
+| `settings.py` | `INSTALLED_APPS`、`API_TOKEN_TTL_DAYS`（默认 30 天） |
+| `ECIMS/urls.py` | 挂载 `path("api/v1/", include("api.urls"))` |
+
+### 13.3 设计约定
+
+- **认证**：登录返回一次性明文 token，数据库只存摘要；请求头
+  `Authorization: Bearer <token>`；
+- **CSRF**：API 全部 `@csrf_exempt`，不使用 Cookie/Session 认证；
+- **响应**：分页列表统一 `{count, page, pages, page_size, results}`；
+  错误统一 `{detail, code}`，校验错误多带 `errors`；
+- **时间/价格**：时间用服务器本地时间（`USE_TZ=False`），价格用字符串；
+- **权限**：查询与出入库要求登录，与网页端一致；令牌过期/用户停用返回 401；
+- **版本**：所有接口挂在 `/api/v1/`，不兼容改动另开 `/api/v2/`。
+
+### 13.4 部署与联调注意事项
+
+- 手机访问时 `runserver 0.0.0.0:8000`，并把电脑 IP 加入 `ALLOWED_HOSTS`；
+- 生产环境必须 HTTPS、`DEBUG=False`、使用 Waitress/Gunicorn 等服务器；
+- 原生 App 不需要 CORS；WebView/H5/小程序直连需要 `django-cors-headers`；
+- SQLite 适合小团队，多端高并发写入建议迁移到 PostgreSQL/MySQL；
+- 建议给移动端单独建普通账号，不要把超级用户写进 App。
+
+### 13.5 扩展接口
+
+新增接口的标准流程（以申请单为例）见
+[ECIMS-移动端API文档.md](ECIMS-移动端API文档.md) 第 11 章，核心是：
+
+1. `api/serializers.py` 加输出函数；
+2. `api/views.py` 加视图，套 `@csrf_exempt` + `@_api_methods` +
+   `@api_auth_required`；
+3. `api/urls.py` 加路由；
+4. `api/tests.py` 加测试；
+5. 更新 API 文档，必要时升 `v2`。
+
+### 13.6 完整 API 文档
+
+请求/响应示例、字段说明、错误码、curl 与 PowerShell 示例、移动端接入建议，
+见 [ECIMS-移动端API文档.md](ECIMS-移动端API文档.md)。
+
+---
+
+## 14. 附录：常用命令
 
 | 目的 | 命令（在 `ECIMS\` 目录下） |
 | --- | --- |

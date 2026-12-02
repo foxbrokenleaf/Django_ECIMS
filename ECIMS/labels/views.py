@@ -22,7 +22,12 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from components.models import Category, Component, component_keyword_q
+from components.models import (
+    Category,
+    Component,
+    category_subtree_ids,
+    component_keyword_q,
+)
 
 from .exports import (
     build_component_workbook,
@@ -42,20 +47,6 @@ from .services import (
 PAGE_SIZE = 20
 
 
-def _category_subtree_ids(category_id):
-    """返回品类及其所有子孙品类 ID，与 components 筛选行为保持一致。"""
-    children_map = {}
-    for pk, parent_id in Category.objects.values_list("pk", "parent_id"):
-        children_map.setdefault(parent_id, []).append(pk)
-
-    ids, stack = [], [category_id]
-    while stack:
-        current = stack.pop()
-        ids.append(current)
-        stack.extend(children_map.get(current, []))
-    return ids
-
-
 def _filter_components(request):
     """按 GET 参数筛选可打印元件，返回（queryset, 筛选条件）。"""
     qs = Component.objects.select_related(
@@ -70,7 +61,7 @@ def _filter_components(request):
 
     category_id = (request.GET.get("category") or "").strip()
     if category_id.isdigit():
-        qs = qs.filter(category_id__in=_category_subtree_ids(int(category_id)))
+        qs = qs.filter(category_id__in=category_subtree_ids(int(category_id)))
 
     mount_type = (request.GET.get("mount_type") or "").strip()
     if mount_type:

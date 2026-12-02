@@ -50,6 +50,20 @@ class Category(models.Model):
         return "/".join(reversed(names))
 
 
+def category_subtree_ids(category_id):
+    """返回品类自身及全部子孙品类的 ID，用于按品类树筛选元件。"""
+    children_map = {}
+    for pk, parent_id in Category.objects.values_list("pk", "parent_id"):
+        children_map.setdefault(parent_id, []).append(pk)
+
+    ids, stack = [], [category_id]
+    while stack:
+        current = stack.pop()
+        ids.append(current)
+        stack.extend(children_map.get(current, []))
+    return ids
+
+
 class Component(models.Model):
     """元件：核心实体"""
 

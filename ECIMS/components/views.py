@@ -9,7 +9,14 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import ComponentForm, StockAdjustForm
-from .models import Category, Component, StockRecord, component_keyword_q
+from .models import (
+    Category,
+    Component,
+    StockRecord,
+    category_subtree_ids,
+    component_keyword_q,
+)
+from .services import InsufficientStock, register_stock_movement
 
 PAGE_SIZE = 20
 
@@ -100,20 +107,6 @@ def category_delete(request, pk):
 # ---------------------------------------------------------------- 元件管理
 
 
-def _category_subtree_ids(category_id):
-    """返回品类自身及所有下级品类的 ID，用于列表按品类筛选。"""
-    children_map = {}
-    for pk, parent_id in Category.objects.values_list("id", "parent_id"):
-        children_map.setdefault(parent_id, []).append(pk)
-
-    ids, stack = [], [category_id]
-    while stack:
-        current = stack.pop()
-        ids.append(current)
-        stack.extend(children_map.get(current, []))
-    return ids
-
-
 @login_required
 def component_list(request):
     qs = Component.objects.select_related(
@@ -126,7 +119,7 @@ def component_list(request):
 
     category_id = (request.GET.get("category") or "").strip()
     if category_id.isdigit():
-        qs = qs.filter(category_id__in=_category_subtree_ids(int(category_id)))
+        qs = qs.filter(category_id__in=category_subtree_ids(int(category_id)))
 
     mount_type = (request.GET.get("mount_type") or "").strip()
     if mount_type:
@@ -251,36 +244,24 @@ def component_stock(request, pk):
                 messages.error(request, error)
         return redirect("components:component_detail", pk=component.pk)
 
-    with transaction.atomic():
-        locked = Component.objects.select_for_update().get(pk=component.pk)
-        delta = form.signed_quantity()
-        quantity_after = locked.stock_quantity + delta
-
-        if quantity_after < 0:
-            messages.error(
-                request,
-                f"库存不足：当前 {locked.stock_quantity} {locked.unit}，本次变动 {delta}。",
-            )
-            return redirect("components:component_detail", pk=locked.pk)
-
-        StockRecord.objects.create(
-            component=locked,
+    try:
+        record, locked = register_stock_movement(
+            component,
             record_type=form.cleaned_data["record_type"],
-            quantity=delta,
-            quantity_after=quantity_after,
+            signed_quantity=form.signed_quantity(),
             unit_price=form.cleaned_data.get("unit_price") or 0,
             batch_number=form.cleaned_data.get("batch_number", ""),
             storage_location=form.cleaned_data.get("storage_location", ""),
             remark=form.cleaned_data.get("remark", ""),
             operator=request.user,
         )
-        locked.stock_quantity = quantity_after
-        locked.save(update_fields=["stock_quantity", "updated_at"])
-
-        record_type_label = StockRecord.RecordType(form.cleaned_data["record_type"]).label
+    except InsufficientStock as exc:
+        messages.error(request, str(exc))
+        return redirect("components:component_detail", pk=component.pk)
 
     messages.success(
         request,
-        f"{record_type_label} {abs(delta)} {locked.unit} 已登记，当前库存 {quantity_after} {locked.unit}。",
+        f"{record.get_record_type_display()} {abs(record.quantity)} "
+        f"{locked.unit} 已登记，当前库存 {locked.stock_quantity} {locked.unit}。",
     )
     return redirect("components:component_detail", pk=locked.pk)

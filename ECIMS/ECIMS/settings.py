@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "components.apps.ComponentsConfig",
     "requisitions.apps.RequisitionsConfig",
     "labels.apps.LabelsConfig",
+    "api.apps.ApiConfig",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -162,6 +163,12 @@ DTPWEB_IP = ""
 DTPWEB_DEFAULT_PRINTER = ""
 # 演示模式：True 时不调用打印助手，仅记录打印结果，便于无打印机环境调试。
 DTPWEB_DRY_RUN = False
+
+# ---------------------------------------------------------------------------
+# 移动端 API（/api/v1/）
+# ---------------------------------------------------------------------------
+# 登录接口颁发的令牌有效期（天）；设为 0 或 None 表示不过期。
+API_TOKEN_TTL_DAYS = 30
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.0/ref/settings/#default-auto-field
