@@ -22,7 +22,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from components.models import Category, Component
+from components.models import Category, Component, component_keyword_q
 
 from .exports import (
     build_component_workbook,
@@ -64,15 +64,9 @@ def _filter_components(request):
 
     keyword = (request.GET.get("q") or "").strip()
     if keyword:
-        qs = qs.filter(
-            Q(name__icontains=keyword)
-            | Q(model_number__icontains=keyword)
-            | Q(value__icontains=keyword)
-            | Q(manufacturer__icontains=keyword)
-            | Q(package__icontains=keyword)
-            | Q(storage_location__icontains=keyword)
-            | Q(batch_number__icontains=keyword)
-        )
+        qs = qs.filter(component_keyword_q(
+            keyword, extra_fields=("storage_location", "batch_number"),
+        ))
 
     category_id = (request.GET.get("category") or "").strip()
     if category_id.isdigit():

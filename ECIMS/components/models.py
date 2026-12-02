@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.db.models import Q
 from django.contrib.auth import get_user_model
 from django.core.validators import MinValueValidator
 from decimal import Decimal
@@ -165,6 +166,31 @@ class Component(models.Model):
     @property
     def is_low_stock(self):
         return self.stock_quantity <= self.safety_stock
+
+
+def component_keyword_q(keyword, extra_fields=()):
+    """元件关键词查询条件：常用字段模糊匹配 + 合法 UUID 精确匹配。
+
+    ``extra_fields`` 供调用方追加额外的模糊匹配字段，例如标签打印页还会
+    按存放位置、批次号搜索。
+    """
+    query = (
+        Q(name__icontains=keyword)
+        | Q(model_number__icontains=keyword)
+        | Q(value__icontains=keyword)
+        | Q(manufacturer__icontains=keyword)
+        | Q(package__icontains=keyword)
+    )
+    for field in extra_fields:
+        query |= Q(**{f"{field}__icontains": keyword})
+
+    try:
+        uid = uuid.UUID(keyword)
+    except (AttributeError, TypeError, ValueError):
+        pass
+    else:
+        query |= Q(uid=uid)
+    return query
 
 
 class StockRecord(models.Model):

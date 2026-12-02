@@ -579,6 +579,41 @@ external_code = models.CharField("外部编码", max_length=64, blank=True, db_i
 
 这样既保留 UID 的全局唯一性，也能兼容外部编码。
 
+### 7.5 通过 UUID 查询元件
+
+「元件管理」和「标签打印」两个页面的关键字搜索都支持 UUID：
+
+- 直接粘贴标准格式（`e001a0e7-07c8-400d-863b-22ab15f605ac`）即可精确命中；
+- 也接受 32 位无横线格式（`e001a0e707c8400d863b22ab15f605ac`）；
+- 大小写不敏感（`uuid.UUID` 会统一规范化）；
+- 输入的不是合法 UUID 时按普通关键词处理，不会报错；
+- 输入的 UUID 不存在时，列表显示「没有符合条件的元件」；
+- 手机扫标签二维码仍走 `/labels/scan/<uuid>/`，直接打开该元件的扫码页。
+
+实现位置：`components/models.py::component_keyword_q()`。它把
+「名称 / 型号 / 参数值 / 制造商 / 封装」的模糊匹配与「合法 UUID 精确匹配」
+组合成一个 `Q` 对象；标签打印页通过 `extra_fields` 额外传入
+`storage_location`、`batch_number`。
+
+新增搜索字段时应改这里（或调用时通过 `extra_fields` 追加），不要在两个
+视图里各写一套 `Q(...)`：
+
+```python
+from components.models import component_keyword_q
+
+qs = qs.filter(component_keyword_q(keyword))
+qs = qs.filter(component_keyword_q(
+    keyword, extra_fields=("storage_location", "batch_number"),
+))
+```
+
+对应的测试：
+
+- `components/tests.py::ComponentViewTests.test_list_search_by_uid`
+- `components/tests.py::ComponentViewTests.test_list_search_by_uid_without_hyphens`
+- `components/tests.py::ComponentViewTests.test_list_search_by_unknown_uid_returns_empty`
+- `labels/tests.py::LabelViewTests.test_home_search_by_uid`
+
 ---
 
 ## 8. 新增一个功能模块（完整示例）
@@ -1077,6 +1112,10 @@ if supplier:
 ```
 
 3. 分页链接已经用 `{{ querystring(page=...) }}` 自动保留筛选条件，无需额外改。
+
+> 元件关键词搜索共用 `components/models.py::component_keyword_q()`，它已经
+> 支持 UUID 精确匹配；如果要让新字段也参与模糊搜索，优先改这个函数，或
+> 在调用时用 `extra_fields` 追加字段名。
 
 4. 对应测试：
 

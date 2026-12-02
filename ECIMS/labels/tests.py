@@ -466,6 +466,14 @@ class LabelViewTests(TestCase):
         self.assertContains(response, "贴片电阻")
         self.assertNotContains(response, "别人的元件")
 
+    def test_home_search_by_uid(self):
+        self.login()
+        response = self.client.get(
+            reverse("labels:home"), {"q": str(self.component.uid)}
+        )
+        self.assertContains(response, "贴片电阻")
+        self.assertNotContains(response, "别人的元件")
+
     def test_home_low_stock_filter(self):
         self.login()
         response = self.client.get(reverse("labels:home"), {"low_stock": "1"})

@@ -4,12 +4,12 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import ComponentForm, StockAdjustForm
-from .models import Category, Component, StockRecord
+from .models import Category, Component, StockRecord, component_keyword_q
 
 PAGE_SIZE = 20
 
@@ -122,13 +122,7 @@ def component_list(request):
 
     keyword = (request.GET.get("q") or "").strip()
     if keyword:
-        qs = qs.filter(
-            Q(name__icontains=keyword)
-            | Q(model_number__icontains=keyword)
-            | Q(value__icontains=keyword)
-            | Q(manufacturer__icontains=keyword)
-            | Q(package__icontains=keyword)
-        )
+        qs = qs.filter(component_keyword_q(keyword))
 
     category_id = (request.GET.get("category") or "").strip()
     if category_id.isdigit():

@@ -453,6 +453,28 @@ class ComponentViewTests(TestCase):
         self.assertContains(response, "贴片电阻 10kΩ")
         self.assertNotContains(response, "贴片电容 100nF")
 
+    def test_list_search_by_uid(self):
+        response = self.client.get(
+            reverse("components:component_list"), {"q": str(self.resistor.uid)}
+        )
+        self.assertContains(response, "贴片电阻 10kΩ")
+        self.assertNotContains(response, "贴片电容 100nF")
+
+    def test_list_search_by_uid_without_hyphens(self):
+        keyword = str(self.resistor.uid).replace("-", "")
+        response = self.client.get(
+            reverse("components:component_list"), {"q": keyword}
+        )
+        self.assertContains(response, "贴片电阻 10kΩ")
+        self.assertNotContains(response, "贴片电容 100nF")
+
+    def test_list_search_by_unknown_uid_returns_empty(self):
+        response = self.client.get(
+            reverse("components:component_list"), {"q": str(uuid.uuid4())}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "没有符合条件的元件")
+
     def test_list_filters_by_parent_category(self):
         response = self.client.get(
             reverse("components:component_list"), {"category": self.root.pk}
