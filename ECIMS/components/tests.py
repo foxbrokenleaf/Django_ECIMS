@@ -1,5 +1,6 @@
 """components 应用测试：Jinja2 模板助手 + 品类/元件管理视图。"""
 
+import uuid
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
@@ -119,7 +120,7 @@ class RecordTypeBadgeFunctionTests(SimpleTestCase):
 
 
 class ComponentUidTests(TestCase):
-    """元件唯一标识符：创建时自动生成、全局唯一且在表单中不可编辑。"""
+    """元件唯一标识符：新增可手填、留空自动生成、创建后不可修改。"""
 
     @classmethod
     def setUpTestData(cls):
@@ -127,6 +128,31 @@ class ComponentUidTests(TestCase):
             username="uid-root", email="uid@example.com", password="test-pass-123"
         )
         cls.category = Category.objects.create(name="电阻", code="RES-UID")
+
+    def form_data(self, **overrides):
+        data = {
+            "name": "贴片电阻",
+            "model_number": "UID-FORM-1",
+            "category": self.category.pk,
+            "manufacturer": "",
+            "description": "",
+            "package": "0603",
+            "mount_type": "SMD",
+            "value": "10kΩ",
+            "tolerance": "",
+            "voltage_rating": "",
+            "power_rating": "",
+            "extra_specs": "{}",
+            "safety_stock": 0,
+            "unit": "个",
+            "storage_location": "",
+            "batch_number": "",
+            "reference_price": "0.0000",
+            "supplier": "",
+            "is_active": "on",
+        }
+        data.update(overrides)
+        return data
 
     def test_uid_generated_automatically_and_unique(self):
         first = Component.objects.create(
@@ -140,9 +166,66 @@ class ComponentUidTests(TestCase):
         self.assertIsNotNone(second.uid)
         self.assertNotEqual(first.uid, second.uid)
 
-    def test_uid_not_editable_in_form(self):
+    def test_create_form_exposes_uid_field(self):
         form = ComponentForm()
-        self.assertNotIn("uid", form.fields)
+        self.assertIn("uid", form.fields)
+        self.assertFalse(form.fields["uid"].disabled)
+        self.assertFalse(form.fields["uid"].required)
+        # 新增页保持空白，由用户决定填写还是留空自动生成
+        self.assertFalse(form["uid"].value())
+
+    def test_blank_uid_is_generated_on_save(self):
+        form = ComponentForm(self.form_data(uid=""))
+        self.assertTrue(form.is_valid(), form.errors)
+
+        component = form.save()
+        self.assertIsNotNone(component.uid)
+        self.assertEqual(len(str(component.uid)), 36)
+
+    def test_manual_uid_is_saved(self):
+        manual_uid = "12345678-1234-5678-1234-567812345678"
+        form = ComponentForm(self.form_data(uid=manual_uid))
+        self.assertTrue(form.is_valid(), form.errors)
+
+        component = form.save()
+        component.refresh_from_db()
+        self.assertEqual(str(component.uid), manual_uid)
+
+    def test_duplicate_uid_is_rejected(self):
+        existing = Component.objects.create(
+            name="已有元件", model_number="UID-DUP-0", category=self.category,
+        )
+        form = ComponentForm(self.form_data(
+            model_number="UID-DUP-1", uid=str(existing.uid),
+        ))
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("uid", form.errors)
+        self.assertFalse(Component.objects.filter(model_number="UID-DUP-1").exists())
+
+    def test_invalid_uid_is_rejected(self):
+        form = ComponentForm(self.form_data(uid="not-a-uuid"))
+        self.assertFalse(form.is_valid())
+        self.assertIn("uid", form.errors)
+
+    def test_uid_cannot_be_changed_when_editing(self):
+        component = Component.objects.create(
+            name="贴片电阻", model_number="UID-EDIT-0", category=self.category,
+        )
+        original_uid = component.uid
+
+        form = ComponentForm(instance=component)
+        self.assertTrue(form.fields["uid"].disabled)
+
+        form = ComponentForm(
+            self.form_data(model_number="UID-EDIT-0", uid=str(uuid.uuid4())),
+            instance=component,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+
+        component.refresh_from_db()
+        self.assertEqual(component.uid, original_uid)
 
     def test_list_and_detail_show_uid(self):
         component = Component.objects.create(
@@ -572,6 +655,26 @@ class ComponentViewTests(TestCase):
         self.assertContains(response, 'name="initial_stock"')
         # {{ csrf_input }} 由 Django Jinja2 后端注入
         self.assertContains(response, "csrfmiddlewaretoken")
+
+    def test_create_page_renders_uid_input(self):
+        self.client.force_login(self.superuser)
+        response = self.client.get(reverse("components:component_create"))
+        self.assertContains(response, 'name="uid"')
+        self.assertContains(response, "留空则自动生成")
+
+    def test_create_component_with_manual_uid(self):
+        self.client.force_login(self.superuser)
+        manual_uid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        response = self.client.post(
+            reverse("components:component_create"),
+            self.form_data(uid=manual_uid),
+        )
+        component = Component.objects.get(model_number="RC0603-4K7")
+
+        self.assertRedirects(
+            response, reverse("components:component_detail", args=[component.pk])
+        )
+        self.assertEqual(str(component.uid), manual_uid)
 
     def test_normal_user_cannot_open_create_page(self):
         response = self.client.get(reverse("components:component_create"))

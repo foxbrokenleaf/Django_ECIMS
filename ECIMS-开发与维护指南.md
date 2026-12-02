@@ -1,0 +1,1393 @@
+# ECIMS 开发与维护指南
+
+> 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
+> 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
+> 最后更新：2026-12-02
+>
+> 本文档面向后续维护者，说明项目结构、请求链路、数据模型与权限，
+> 并给出「新增功能模块」「修改已有模块」的可复制步骤。
+> 阅读顺序建议：第 1～4 章了解全貌，第 7 章看本次 UUID 改动，
+> 第 8～9 章直接照着做。
+
+---
+
+## 目录
+
+1. [一分钟上手](#1-一分钟上手)
+2. [技术栈与目录结构](#2-技术栈与目录结构)
+3. [模板与前端机制](#3-模板与前端机制)
+4. [路由与权限矩阵](#4-路由与权限矩阵)
+5. [数据模型](#5-数据模型)
+6. [核心业务规则](#6-核心业务规则)
+7. [功能说明：元件 UUID 可手动设置](#7-功能说明元件-uuid-可手动设置)
+8. [新增一个功能模块（完整示例）](#8-新增一个功能模块完整示例)
+9. [修改已有模块的常见任务](#9-修改已有模块的常见任务)
+10. [测试与调试](#10-测试与调试)
+11. [常见坑与约定](#11-常见坑与约定)
+12. [变更检查清单](#12-变更检查清单)
+13. [附录：常用命令](#13-附录常用命令)
+
+---
+
+## 1. 一分钟上手
+
+项目根目录：`F:\Django_proj\Django_ECIMS`。Django 项目本体在 `ECIMS\` 子目录。
+
+```powershell
+cd F:\Django_proj\Django_ECIMS
+
+# 说明：项目自带的虚拟环境叫 django（不是 venv），所有命令都用它执行
+.\django\Scripts\python.exe ECIMS\manage.py migrate
+.\django\Scripts\python.exe ECIMS\manage.py runserver
+# 浏览器打开 http://127.0.0.1:8000/ ，会自动跳到 /components/
+
+# 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
+.\django\Scripts\python.exe ECIMS\manage.py createsuperuser
+
+# 跑全部测试（约 18 秒，144 个用例）
+.\django\Scripts\python.exe ECIMS\manage.py test
+```
+
+也可以在 `ECIMS\` 目录下执行，命令更短：
+
+```powershell
+cd F:\Django_proj\Django_ECIMS\ECIMS
+..\django\Scripts\python.exe manage.py runserver
+```
+
+> ⚠️ 不要直接双击或用系统 Python 运行 `manage.py`：系统 Python 里没有装
+> Django 5.0 和 dtpweb，会报 `ModuleNotFoundError`。
+
+---
+
+## 2. 技术栈与目录结构
+
+### 2.1 技术栈
+
+| 层次 | 选型 | 说明 |
+| --- | --- | --- |
+| Web 框架 | Django 5.0 | 函数视图（FBV）为主，没有用 DRF |
+| 数据库 | SQLite | `ECIMS/db.sqlite3`，单文件、无服务 |
+| 业务模板 | Jinja2 | 通过 `components.jinja2_env.environment` 配置 |
+| 后台模板 | DjangoTemplates | 仅用于 `/admin/` 与表单控件渲染，作为 Jinja2 的回退 |
+| 前端 | Bootstrap 5.3 + Bootstrap Icons | 走 jsDelivr CDN，无本地静态文件 |
+| Excel 导出 | openpyxl | 导出元件标签清单、打印记录 |
+| 标签打印 | dtpweb | 调用本机/局域网标签打印机 |
+
+### 2.2 目录结构
+
+```
+Django_ECIMS/
+├── .git/
+├── .gitignore
+├── django/                       # 虚拟环境（历史命名，实际是 venv）
+│   ├── Scripts/python.exe        # ← 所有 manage.py 命令都用它
+│   ├── Lib/site-packages/        # Django、dtpweb、openpyxl、Pillow
+│   └── pyvenv.cfg
+├── ECIMS/                        # Django 项目
+│   ├── manage.py
+│   ├── db.sqlite3                # SQLite 数据库（已纳入版本库）
+│   ├── ECIMS/                    # 项目配置
+│   │   ├── settings.py           # 应用注册、模板、数据库、打印配置
+│   │   ├── urls.py               # 总路由
+│   │   ├── asgi.py / wsgi.py
+│   │   └── __init__.py
+│   ├── accounts/                 # 登录、退出、用户创建、个人中心
+│   ├── components/               # 品类、元件、库存流水 + 全局模板与助手
+│   │   ├── models.py
+│   │   ├── forms.py
+│   │   ├── views.py
+│   │   ├── urls.py
+│   │   ├── admin.py
+│   │   ├── jinja2_env.py         # Jinja2 全局函数与过滤器
+│   │   ├── jinja2/
+│   │   │   ├── base.html         # ★ 全站基模板
+│   │   │   └── components/*.html # 品类/元件页面
+│   │   ├── migrations/
+│   │   └── tests.py
+│   ├── requisitions/             # 入库申请 / 使用申请 / 报损申请
+│   │   ├── models.py  forms.py  views.py  urls.py  admin.py  tests.py
+│   │   └── jinja2/requisitions/*.html
+│   └── labels/                   # 标签模板、打印、扫码、Excel 导出
+│       ├── models.py  forms.py  views.py  urls.py  admin.py
+│       ├── services.py           # 版面计算 + dtpweb 打印封装
+│       ├── exports.py            # openpyxl 导出
+│       ├── tests.py
+│       └── jinja2/labels/*.html
+└── ECIMS-开发与维护指南.md        # 本文档
+```
+
+### 2.3 应用职责
+
+| 应用 | 职责 | 关键入口 |
+| --- | --- | --- |
+| `accounts` | 登录 / 退出 / 创建用户 / 个人中心 | `/accounts/login/`、`/accounts/dashboard/` |
+| `components` | 品类树、元件档案、库存流水；**全站基模板与 Jinja2 助手也放在这里** | `/components/` |
+| `requisitions` | 入库申请、使用申请、报损申请的提交与审批 | `/requisitions/inbound/` 等 |
+| `labels` | 标签模板维护、预览、批量打印、扫码查询、Excel 导出 | `/labels/` |
+
+> 新增应用时不要忘记在 `ECIMS/settings.py` 的 `INSTALLED_APPS` 中注册，
+> 模板放进 `<app>/jinja2/<app>/` 目录（详见第 8 章）。
+
+---
+
+## 3. 模板与前端机制
+
+### 3.1 双模板后端
+
+`ECIMS/settings.py` 中 `TEMPLATES` 配置了两个后端，**Jinja2 在前**：
+
+```python
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.jinja2.Jinja2",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "environment": "components.jinja2_env.environment",
+            "context_processors": [...],
+        },
+    },
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {"context_processors": [...]},
+    },
+]
+```
+
+- 业务页面调用 `render(request, "components/xxx.html")` 时优先由 Jinja2 渲染；
+- Jinja2 找不到模板时自动回退到 DjangoTemplates（admin、表单 widget 用）；
+- `APP_DIRS=True` 表示每个应用的 `jinja2/` 目录都会被搜索，因此
+  `components/jinja2/base.html` 可以被所有应用继承。
+
+### 3.2 基模板与导航
+
+- 全站基模板：`ECIMS/components/jinja2/base.html`
+- 顶部栏、左侧导航、消息提示（`messages`）都在这里；
+- 新增功能入口时，在 `base.html` 的 `<aside class="sidebar">` 中加 `<li>`；
+- 页面通过 `{% extends "base.html" %}` 继承，并覆盖：
+
+| 块 | 用途 |
+| --- | --- |
+| `title` | 浏览器标题 |
+| `content` | 页面主体 |
+| `extra_head` | 额外 CSS（可选） |
+| `extra_js` | 额外 JS（可选） |
+
+导航高亮使用 `nav_active()`，支持视图名前缀匹配：
+
+```html
+<a class="nav-link {{ nav_active('components:component') }}"
+   href="{{ url('components:component_list') }}">元件管理</a>
+<!-- 同时命中 component_list / component_detail / component_create / ... -->
+```
+
+### 3.3 模板助手（`components/jinja2_env.py`）
+
+| 函数 | 用法 | 说明 |
+| --- | --- | --- |
+| `url(name, *args)` | `{{ url('components:component_detail', c.pk) }}` | Jinja2 没有 `{% url %}`，统一用它 |
+| `static(path)` | `{{ static('img/logo.png') }}` | 静态文件 URL |
+| `stock_badge(c)` | `{{ stock_badge(component) }}` | 库存徽章，低于安全库存显示红色 |
+| `record_type_badge(r)` | `{{ record_type_badge(record) }}` | 入库/出库/盘点/退料徽章 |
+| `querystring(**kwargs)` | `{{ querystring(page=page_obj.next_page_number()) }}` | 保留当前 GET 参数，只改指定项 |
+| `nav_active(*names)` | `{{ nav_active('labels:home') }}` | 导航高亮 |
+| `date` / `floatformat` / `linebreaksbr` | `{{ dt\|date("Y-m-d H:i") }}` | 沿用 Django 过滤器 |
+
+### 3.4 表单渲染约定
+
+- 表单字段统一由 `components/jinja2/components/_form_field.html` 的
+  `form_field` 宏渲染（label、必填星号、帮助文本、错误信息）；
+- 其他应用也可以直接导入：
+
+```html
+{% from "components/_form_field.html" import form_field %}
+...
+{{ form_field(form.name) }}
+```
+
+- CSRF：Jinja2 模板必须写 `{{ csrf_input }}`，**不是** `{% csrf_token %}`；
+- 表单样式：各应用 `forms.py` 中的 Bootstrap 样式 Mixin（`BootstrapFormMixin`
+  / `BootstrapMixin`）会自动给字段加 `form-control` / `form-select` /
+  `form-check-input`；
+- 每个应用的模板目录都包含应用名子目录，避免同名冲突：
+  `components/jinja2/components/`、`labels/jinja2/labels/`。
+
+### 3.5 静态文件
+
+当前页面所有 CSS/JS 都走 CDN（`base.html`），项目里**没有** `static/` 目录，
+也没有配置 `STATICFILES_DIRS`。如果需要放本地图片/JS：
+
+1. 在 `ECIMS/` 下新建 `static/`；
+2. `settings.py` 加 `STATICFILES_DIRS = [BASE_DIR / "static"]`；
+3. 模板用 `{{ static('...') }}` 引用；
+4. 生产环境需先配置 `STATIC_ROOT`，再执行 `collectstatic`（开发阶段
+   `runserver` 会自动处理）。
+
+---
+
+## 4. 路由与权限矩阵
+
+总路由在 `ECIMS/ECIMS/urls.py`：根路径 `/` 重定向到元件列表。
+各应用有自己的 `app_name`，模板里必须带命名空间，如 `components:component_list`。
+
+### 4.1 accounts
+
+| 方法 | 路径 | 视图名 | 访问要求 |
+| --- | --- | --- | --- |
+| GET/POST | `/accounts/login/` | `accounts:login` | 公开 |
+| POST | `/accounts/logout/` | `accounts:logout` | 公开（仅 POST） |
+| GET | `/accounts/dashboard/` | `accounts:dashboard` | 登录 |
+| GET/POST | `/accounts/users/create/` | `accounts:user_create` | 公开（当前实现未加 `login_required`） |
+| GET/POST | `/accounts/users/create-superuser/` | `accounts:superuser_create` | 登录 + 超级用户 |
+
+### 4.2 components
+
+| 方法 | 路径 | 视图名 | 访问要求 |
+| --- | --- | --- | --- |
+| GET | `/components/` | `components:component_list` | 登录 |
+| GET/POST | `/components/create/` | `components:component_create` | 登录 + **超级用户** |
+| GET | `/components/<int:pk>/` | `components:component_detail` | 登录 |
+| GET/POST | `/components/<int:pk>/edit/` | `components:component_edit` | 登录 |
+| GET/POST | `/components/<int:pk>/delete/` | `components:component_delete` | 登录（软删除：`is_active=False`） |
+| POST | `/components/<int:pk>/stock/` | `components:component_stock` | 登录 |
+| GET | `/components/categories/` | `components:category_list` | 登录 |
+| GET/POST | `/components/categories/create/` | `components:category_create` | 登录 + **超级用户** |
+| GET | `/components/categories/<int:pk>/` | `components:category_detail` | 登录 |
+| GET/POST | `/components/categories/<int:pk>/edit/` | `components:category_edit` | 登录 |
+| GET/POST | `/components/categories/<int:pk>/delete/` | `components:category_delete` | 登录（软删除：`is_active=False`） |
+
+### 4.3 requisitions
+
+| 方法 | 路径 | 视图名 | 访问要求 |
+| --- | --- | --- | --- |
+| GET/POST | `/requisitions/inbound/` | `requisitions:inbound` | 登录 |
+| GET/POST | `/requisitions/outbound/` | `requisitions:outbound` | 登录 |
+| GET/POST | `/requisitions/damage/` | `requisitions:damage` | 登录 |
+| POST | `/requisitions/cancel/<kind>/<int:pk>/` | `requisitions:cancel` | 登录 + 仅本人 |
+| POST | `/requisitions/review/<kind>/<int:pk>/` | `requisitions:review` | 登录 + `is_staff` 或 `is_superuser` |
+
+`kind` 取 `inbound` / `outbound` / `damage`。非审批人只能看到自己的申请。
+
+### 4.4 labels
+
+| 方法 | 路径 | 视图名 | 访问要求 |
+| --- | --- | --- | --- |
+| GET | `/labels/` | `labels:home` | 登录 |
+| GET | `/labels/export/components/` | `labels:export_components` | 登录；`?layout=dual` 导出双联 |
+| POST | `/labels/print/` | `labels:print` | 登录 |
+| GET | `/labels/printers/` | `labels:printers` | 登录（返回 JSON） |
+| GET | `/labels/history/` | `labels:history` | 登录（普通用户仅本人记录） |
+| GET | `/labels/history/export/` | `labels:export_history` | 登录 |
+| GET | `/labels/templates/` | `labels:template_list` | 登录 |
+| GET/POST | `/labels/templates/new/` | `labels:template_create` | 登录 + **超级用户** |
+| GET/POST | `/labels/templates/<int:pk>/edit/` | `labels:template_edit` | 登录 + **超级用户** |
+| POST | `/labels/templates/<int:pk>/toggle/` | `labels:template_toggle` | 登录 + **超级用户** |
+| GET | `/labels/preview/<int:pk>/` | `labels:preview` | 登录 |
+| GET | `/labels/scan/<uuid:uid>/` | `labels:scan` | 登录（手机扫码后按 UID 定位元件） |
+
+### 4.5 admin
+
+| 路径 | 说明 |
+| --- | --- |
+| `/admin/` | Django 后台，可维护全部模型；标签打印记录只读、不可手工新增 |
+
+### 4.6 权限写法约定
+
+```python
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+
+@login_required                       # 先保证登录
+def some_view(request):
+    if not request.user.is_superuser: # 再判角色
+        raise PermissionDenied("只有超级用户可以……")
+```
+
+判断审批人用 `user.is_staff or user.is_superuser`（见 `requisitions/views.py::_is_approver`）。
+
+---
+
+## 5. 数据模型
+
+所有模型都定义了 `verbose_name`、`Meta.ordering` 和中文注释。修改字段后务必
+执行 `makemigrations` + `migrate`（步骤见第 9 章）。
+
+### 5.1 Category（品类）
+
+`ECIMS/components/models.py`
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `name` | CharField(100) | 品类名称 |
+| `code` | CharField(50, unique, blank) | 品类编码 |
+| `parent` | FK(self, null) | 上级品类，支持多级树 |
+| `description` | TextField | 描述 |
+| `is_active` | Boolean | 启用；删除页面实际是停用 |
+| `created_at` / `updated_at` | DateTime | 审计 |
+
+- 约束：同一父级下名称唯一（`unique_category_name_per_parent`）；
+- 属性 `full_path`：返回 `电阻/贴片电阻/0603`；
+- 列表按 `code, name` 排序。
+
+### 5.2 Component（元件）
+
+| 分组 | 字段 |
+| --- | --- |
+| 唯一标识 | `uid`（UUID，唯一；新增可填，留空自动生成，编辑只读） |
+| 基本信息 | `name`、`model_number`、`category`(FK, PROTECT)、`manufacturer`、`description` |
+| 规格 | `package`、`mount_type`(SMD/THT/OTHER)、`value`、`tolerance`、`voltage_rating`、`power_rating`、`extra_specs`(JSON) |
+| 库存冗余 | `stock_quantity`、`safety_stock`、`unit`（**以 StockRecord 为准**） |
+| 位置/批次 | `storage_location`、`batch_number` |
+| 采购 | `reference_price`、`supplier` |
+| 附件/状态 | `datasheet`、`image`、`is_active` |
+| 审计 | `created_by`、`created_at`、`updated_at` |
+
+- 约束：`(model_number, manufacturer)` 唯一（`unique_component_model_manufacturer`）；
+- 索引：`(category, is_active)`、`model_number`、`package`；
+- 属性 `is_low_stock`：`stock_quantity <= safety_stock`；
+- `stock_quantity` 是冗余字段，只能通过库存流水相关代码更新（见 6.1）。
+
+### 5.3 StockRecord（出入库流水）
+
+库存变动的唯一真实来源。
+
+| 字段 | 说明 |
+| --- | --- |
+| `component` | 关联元件，级联删除 |
+| `record_type` | `IN` 入库 / `OUT` 出库 / `ADJUST` 盘点调整 / `RETURN` 退料 |
+| `quantity` | **带符号**：入库/退料为正，出库为负；盘点可正可负 |
+| `quantity_after` | 变动后库存快照 |
+| `unit_price`、`batch_number`、`storage_location` | 本次变动快照 |
+| `source_type` / `source_id` | 来源单类型与 ID，如 `outbound_apply` + 申请 ID |
+| `remark`、`operator`、`created_at` | 备注、操作人、时间 |
+
+### 5.4 申请单（requisitions）
+
+`BaseApply` 是抽象基类，三个子类共用申请编号、申请人、状态、审批人等字段。
+
+| 模型 | 额外字段 | 说明 |
+| --- | --- | --- |
+| `InboundApply` | `reason`、`custom_name`、`custom_model` | 入库申请；可不选库内元件，改为自定义名称 |
+| `OutboundApply` | `purpose` | 使用（出库）申请 |
+| `DamageApply` | `reason`、`related_outbound` | 报损申请；关联一条已通过的使用申请，元件和数量自动带出 |
+
+关键字段：
+
+- `apply_no`：业务编号，如 `IN-20261202-0001`，`unique`、`editable=False`；
+  `BaseApply.save()` 自动生成，带 5 次重试兜底；
+- `status`：`pending` 待审批 / `approved` 已通过 / `rejected` 已驳回 / `canceled` 已取消；
+- `reviewer`、`review_note`、`reviewed_at`：审批信息；
+- `_display_no()`：报损单优先展示关联使用申请的编号。
+
+### 5.5 标签（labels）
+
+`LabelTemplate`：一张标签的完整版面配置。
+
+- 尺寸：`width_mm`、`height_mm`、`margin_mm`、`line_spacing_mm`、`font_scale`；
+- 二维码：`include_qr`、`qr_content`（`uid` / `model` / `name_model`）、
+  `qr_size_mm`、`qr_position`；
+- 纸张：`gap_type`、`gap_mm`；
+- 打印字段开关：`show_value`、`show_package`、`show_stock`、`show_location`、
+  `show_batch`、`show_manufacturer`、`show_category`（名称与型号始终打印）；
+- 默认：`default_copies`、`is_default`（条件唯一约束，`save()` 会先取消其它默认）、
+  `is_active`。
+
+`LabelPrintRecord`：每次打印按元件落一条记录，保存元件名称/型号/UID 快照，
+即使元件后来被删除仍可追溯。`batch_id` 标识同一次提交。
+
+### 5.6 迁移文件
+
+| 应用 | 当前迁移 |
+| --- | --- |
+| components | `0001_initial` → `0002_component_uid` → `0003_alter_component_uid` |
+| requisitions | `0001_initial` → `0002_…` → `0003_…` → `0004_damageapply_related_outbound` |
+| labels | `0001_initial` → `0002_…gap…` |
+
+`0003_alter_component_uid` 只是把 `uid` 的表单属性（可编辑、可留空、帮助文本）
+同步到迁移状态，**不改变数据库列**；仍建议执行一次 `migrate` 记录状态。
+
+---
+
+## 6. 核心业务规则
+
+### 6.1 库存只走流水
+
+`Component.stock_quantity` 是为查询方便保留的冗余字段，真实数据以
+`StockRecord` 为准。目前只有三处会修改它：
+
+1. **新增元件**（`components/views.py::component_create`）：
+   表单里的「初始入库数量」> 0 时创建一条 `IN` 流水，并同步库存；
+2. **手动登记出入库**（`components/views.py::component_stock`）：
+   `transaction.atomic()` + `select_for_update()` 锁行，先校验扣减后不为负，
+   再写 `StockRecord` 并更新 `stock_quantity`；
+3. **审批通过**（`requisitions/views.py::review_apply`）：
+   入库申请 `+quantity`（IN）、使用申请 `-quantity`（OUT）、
+   报损申请 `-quantity`（ADJUST），同样加锁校验。
+
+> 新增任何库存变动功能时，必须沿用「事务 + 锁行 + 写流水 + 同步冗余字段」的
+> 模式，不要直接改 `stock_quantity`，否则库存与流水会对不上。
+
+### 6.2 申请单流转
+
+```
+申请人提交 ──> pending ──审批通过──> approved（同时变更库存、写 StockRecord）
+                    │
+                    ├──审批驳回──> rejected
+                    └──本人取消──> canceled（仅 pending 可取消）
+```
+
+- 非审批人只能看到自己的申请；
+- 只有 `pending` 状态可以取消/审批，重复操作会给出提示；
+- 入库申请若没选库内元件：审批通过时先按 `custom_name` / `custom_model`
+  自动建档，品类优先取 `code="TEMP"`，没有则取第一个启用品类；
+- 报损申请在提交时就会校验：关联的使用申请必须已通过、元件一致、
+  报损数量不能超过原申请数量，且当前库存足够扣减。
+
+### 6.3 标签打印流程
+
+```
+/labels/ 筛选元件 → 勾选 → 选择模板/份数/打印机 → POST /labels/print/
+   → services.list_printers() 检测 dtpweb + 打印机
+   → services.print_labels() 逐个元件 build_label_layout() 并绘制
+   → 每个元件写一条 LabelPrintRecord（同一 batch_id）
+```
+
+- 预览 `/labels/preview/<pk>/` 与真实打印共用 `build_label_layout()`，
+  所以「预览看到什么，打印就是什么」；
+- 单次最多 `MAX_LABELS = 500` 张，每元件最多 `MAX_COPIES = 100` 份；
+- 二维码内容选 `uid` 时，扫码打开 `/labels/scan/<uuid>/` 定位元件；
+- 纸张间隔 `gap_mm > 0` 时会走 dtpweb 的 JSON 模式（`gapLength`）；
+- 打印助手未启动、打印机离线等异常都会转成页面提示，不会 500。
+
+`settings.py` 中的打印相关配置：
+
+| 配置 | 说明 |
+| --- | --- |
+| `DTPWEB_IP` | 打印助手所在电脑的 IP；留空表示本机 `127.0.0.1` |
+| `DTPWEB_DEFAULT_PRINTER` | 默认打印机名称（与 Windows 设备名一致）；留空取第一台 |
+| `DTPWEB_DRY_RUN` | 演示模式：`True` 时不调用真实打印助手，只记录结果，适合无打印机开发 |
+
+### 6.4 软删除
+
+`Category`、`Component` 的「删除」都是停用（`is_active=False`）：
+- 列表中过滤 `is_active=True`；
+- 历史流水、申请、打印记录全部保留；
+- `Component.category` 是 `PROTECT`，有元件的品类无法物理删除。
+
+### 6.5 审计与统计
+
+- 元件详情页展示创建人、创建/更新时间、最近 20 条流水；
+- 列表页顶部显示总数与低库存数量；
+- 标签打印记录保留操作人、模板、打印机、结果信息。
+
+---
+
+## 7. 功能说明：元件 UUID 可手动设置
+
+### 7.1 需求与行为
+
+新增元件时，`uid`（唯一标识符ID）可以手动填写；留空则自动分配一个
+UUID4。创建后该值只读，避免已经打印到标签上的二维码/扫码链接失效。
+
+| 场景 | 行为 |
+| --- | --- |
+| 新增页面，UUID 留空 | 保存时自动生成 UUID4 |
+| 新增页面，手动填写合法且未被占用的 UUID | 按填写值保存 |
+| 手动填写已存在的 UUID | 表单报错「具有 唯一标识符ID 的 元件 已存在」，不落库 |
+| 手动填写非法字符串 | 表单报错「输入一个有效的 UUID」 |
+| 编辑已有元件 | 输入框禁用、只读展示，POST 的值被忽略，UID 不变 |
+| admin 新增 | 同样可手动填 / 留空自动生成 |
+| admin 编辑 | 只读 |
+| 脚本 / shell / 数据导入 | `Component.objects.create(...)` 不传 uid 自动生成；显式传值需合法且唯一 |
+
+### 7.2 改动点
+
+| 文件 | 改动 |
+| --- | --- |
+| `components/models.py` | `uid` 改为 `editable=True, blank=True`，保留 `default=uuid.uuid4, unique=True`；新增 `Component.save()` 兜底：`uid` 为空时补 `uuid4()` |
+| `components/forms.py` | `Meta.fields` 加入 `"uid"`；设置占位符；编辑时 `disabled=True`；区分新增/编辑的帮助文本 |
+| `components/jinja2/components/component_form.html` | 「基本信息」卡片顶部渲染 `form_field(form.uid)` |
+| `components/admin.py` | 新增 `ComponentAdminForm`（新增页 UID 初始为空）和 `get_readonly_fields()`：新增页可填，编辑页只读；`uid` 从固定只读列表中移除 |
+| `components/migrations/0003_alter_component_uid.py` | 同步字段属性 |
+| `components/tests.py` | 新增 8 个用例：表单暴露字段、留空自动生成、手填保存、重复/非法拒绝、编辑不可改、页面渲染、视图保存（含 2 个视图级用例） |
+
+模型兜底逻辑（任何入口都生效）：
+
+```python
+def save(self, *args, **kwargs):
+    """兜底：任何入口（表单、admin、脚本导入）留空 UID 都自动分配。"""
+    if not self.uid:
+        self.uid = uuid.uuid4()
+    super().save(*args, **kwargs)
+```
+
+表单编辑态只读：
+
+```python
+if self.instance.pk:
+    # UID 已用于标签二维码、打印记录与扫码链接，创建后只读展示
+    self.fields["uid"].disabled = True
+    self.fields["uid"].help_text = "创建后不可修改；用于标签二维码与扫码查询"
+```
+
+### 7.3 为什么编辑时不允许改
+
+`uid` 已经出现在：
+
+- 标签二维码内容（`LabelTemplate.qr_content="uid"`）；
+- 标签打印记录快照（`LabelPrintRecord.component_uid`）；
+- 扫码链接 `/labels/scan/<uuid>/`；
+- Excel 导出（「元件UID」列）。
+
+如果允许随意修改，已经贴在物料盒上的标签会扫不到对应元件。
+如确需修改（例如录错），有两种做法：
+
+1. **临时放开**：删除 `ComponentForm.__init__` 里的 `disabled=True`，
+   并把 `ComponentAdmin.get_readonly_fields()` 中编辑态追加 `uid` 的逻辑去掉，
+   改完再恢复；
+2. **更正单个**：在 `manage.py shell` 中直接改（不经过表单）：
+
+```python
+from components.models import Component
+c = Component.objects.get(model_number="RC0603-10K")
+c.uid = "12345678-1234-5678-1234-567812345678"
+c.save(update_fields=["uid"])
+```
+
+> 改完记得重新打印该元件的标签，否则旧标签仍指向旧 UID。
+
+### 7.4 如果外部系统用的不是 UUID 格式
+
+`uid` 是 `UUIDField`，数据库/表单只接受标准 UUID（8-4-4-4-12 十六进制）。
+如果外部标签上的编码是 `A-001` 这类自定义字符串，**不要**直接改
+`UUIDField` 的格式，建议新增一个独立字段保存外部编码：
+
+```python
+external_code = models.CharField("外部编码", max_length=64, blank=True, db_index=True)
+```
+
+然后：
+
+1. `makemigrations components` + `migrate`；
+2. `ComponentForm.Meta.fields` 加入 `"external_code"`；
+3. 表单、详情页、导出列、admin 中补充展示；
+4. 若扫码要识别外部编码，在 `labels/views.py::scan_component` 里同时按
+   `external_code` 查询（注意两条记录重复时的处理）。
+
+这样既保留 UID 的全局唯一性，也能兼容外部编码。
+
+---
+
+## 8. 新增一个功能模块（完整示例）
+
+下面以「供应商管理」为例，从零添加一个 `suppliers` 应用。示例会覆盖
+模型、迁移、admin、表单、视图、URL、模板、导航、测试的完整链路，
+照着替换名称即可复用到其它模块。
+
+> 建议先提交当前代码（或至少备份 `db.sqlite3`），再开始改。
+
+### 8.1 创建应用并注册
+
+```powershell
+cd F:\Django_proj\Django_ECIMS\ECIMS
+..\django\Scripts\python.exe manage.py startapp suppliers
+```
+
+`ECIMS/ECIMS/settings.py`：
+
+```python
+INSTALLED_APPS = [
+    "accounts.apps.AccountsConfig",
+    "components.apps.ComponentsConfig",
+    "requisitions.apps.RequisitionsConfig",
+    "labels.apps.LabelsConfig",
+    "suppliers.apps.SuppliersConfig",   # ← 新增
+    "django.contrib.admin",
+    # ...
+]
+```
+
+### 8.2 模型
+
+`ECIMS/suppliers/models.py`：
+
+```python
+from django.db import models
+
+
+class Supplier(models.Model):
+    """供应商档案。"""
+
+    name = models.CharField("供应商名称", max_length=100, unique=True)
+    contact = models.CharField("联系人", max_length=50, blank=True)
+    phone = models.CharField("联系电话", max_length=50, blank=True)
+    address = models.CharField("地址", max_length=200, blank=True)
+    remark = models.TextField("备注", blank=True)
+    is_active = models.BooleanField("启用", default=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        verbose_name = "供应商"
+        verbose_name_plural = "供应商"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+```
+
+生成并应用迁移：
+
+```powershell
+..\django\Scripts\python.exe manage.py makemigrations suppliers
+..\django\Scripts\python.exe manage.py migrate
+```
+
+### 8.3 后台
+
+`ECIMS/suppliers/admin.py`：
+
+```python
+from django.contrib import admin
+
+from .models import Supplier
+
+
+@admin.register(Supplier)
+class SupplierAdmin(admin.ModelAdmin):
+    list_display = ("name", "contact", "phone", "is_active", "updated_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "contact", "phone")
+```
+
+### 8.4 表单
+
+`ECIMS/suppliers/forms.py`：
+
+```python
+from django import forms
+
+from .models import Supplier
+
+
+class BootstrapFormMixin:
+    """给所有字段加 Bootstrap 样式（与 components/forms.py 的写法一致）。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            widget = field.widget
+            if isinstance(widget, forms.CheckboxInput):
+                css = "form-check-input"
+            elif isinstance(widget, forms.Select):
+                css = "form-select"
+            else:
+                css = "form-control"
+            widget.attrs["class"] = f"{widget.attrs.get('class', '')} {css}".strip()
+
+
+class SupplierForm(BootstrapFormMixin, forms.ModelForm):
+    class Meta:
+        model = Supplier
+        fields = ("name", "contact", "phone", "address", "remark", "is_active")
+        widgets = {"remark": forms.Textarea(attrs={"rows": 3})}
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if Supplier.objects.filter(name__iexact=name).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("同名供应商已存在。")
+        return name
+```
+
+### 8.5 视图
+
+`ECIMS/suppliers/views.py`：
+
+```python
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.shortcuts import get_object_or_404, redirect, render
+
+from .forms import SupplierForm
+from .models import Supplier
+
+PAGE_SIZE = 20
+
+
+@login_required
+def supplier_list(request):
+    qs = Supplier.objects.all()
+    keyword = (request.GET.get("q") or "").strip()
+    if keyword:
+        qs = qs.filter(name__icontains=keyword)
+    page_obj = Paginator(qs, PAGE_SIZE).get_page(request.GET.get("page"))
+    return render(request, "suppliers/supplier_list.html", {
+        "suppliers": page_obj,
+        "page_obj": page_obj,
+        "is_paginated": page_obj.has_other_pages(),
+        "total_count": page_obj.paginator.count,
+        "filters": {"q": keyword},
+    })
+
+
+@login_required
+def supplier_create(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以新增供应商。")
+
+    if request.method == "POST":
+        form = SupplierForm(request.POST)
+        if form.is_valid():
+            supplier = form.save()
+            messages.success(request, f"供应商「{supplier.name}」创建成功。")
+            return redirect("suppliers:supplier_list")
+    else:
+        form = SupplierForm()
+    return render(request, "suppliers/supplier_form.html", {
+        "form": form,
+        "action": "create",
+    })
+
+
+@login_required
+def supplier_edit(request, pk):
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以修改供应商。")
+
+    supplier = get_object_or_404(Supplier, pk=pk)
+    if request.method == "POST":
+        form = SupplierForm(request.POST, instance=supplier)
+        if form.is_valid():
+            form.save()
+            messages.success(request, f"供应商「{supplier.name}」已更新。")
+            return redirect("suppliers:supplier_list")
+    else:
+        form = SupplierForm(instance=supplier)
+    return render(request, "suppliers/supplier_form.html", {
+        "form": form,
+        "supplier": supplier,
+        "action": "edit",
+    })
+```
+
+### 8.6 URL
+
+`ECIMS/suppliers/urls.py`：
+
+```python
+from django.urls import path
+
+from . import views
+
+app_name = "suppliers"
+
+urlpatterns = [
+    path("", views.supplier_list, name="supplier_list"),
+    path("create/", views.supplier_create, name="supplier_create"),
+    path("<int:pk>/edit/", views.supplier_edit, name="supplier_edit"),
+]
+```
+
+`ECIMS/ECIMS/urls.py` 中挂载：
+
+```python
+urlpatterns = [
+    # ...
+    path("suppliers/", include("suppliers.urls")),
+    path("admin/", admin.site.urls),
+]
+```
+
+### 8.7 模板
+
+`ECIMS/suppliers/jinja2/suppliers/supplier_list.html`：
+
+```html
+{% extends "base.html" %}
+{% block title %}供应商管理 · ECIMS{% endblock %}
+
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-truck text-primary me-2"></i>供应商管理
+        </h1>
+        <p class="text-muted small mb-0">维护供应商档案</p>
+    </div>
+    {% if user.is_superuser %}
+    <a href="{{ url('suppliers:supplier_create') }}" class="btn btn-primary shadow-sm">
+        <i class="bi bi-plus-lg me-1"></i> 新增供应商
+    </a>
+    {% endif %}
+</div>
+
+<div class="card border-0 shadow-sm">
+    <div class="card-header bg-white border-bottom py-3">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-5">
+                <label class="form-label small text-muted mb-1">关键字</label>
+                <input type="text" name="q" value="{{ filters.q }}"
+                       class="form-control" placeholder="供应商名称">
+            </div>
+            <div class="col-md-3">
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-funnel"></i> 筛选
+                </button>
+                <a href="{{ url('suppliers:supplier_list') }}" class="btn btn-light border">重置</a>
+            </div>
+        </form>
+    </div>
+    <div class="card-body py-2 small text-muted border-bottom">
+        共 <strong class="text-dark">{{ total_count }}</strong> 个供应商
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr class="table-light">
+                    <th class="ps-4">名称</th>
+                    <th>联系人</th>
+                    <th>电话</th>
+                    <th>状态</th>
+                    <th class="text-end pe-4">操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in suppliers %}
+                <tr>
+                    <td class="ps-4 fw-medium">{{ s.name }}</td>
+                    <td class="small">{{ s.contact|default("—", true) }}</td>
+                    <td class="small">{{ s.phone|default("—", true) }}</td>
+                    <td>
+                        {% if s.is_active %}
+                            <span class="badge bg-success-subtle text-success">启用</span>
+                        {% else %}
+                            <span class="badge bg-secondary-subtle text-secondary">停用</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-end pe-4">
+                        <a href="{{ url('suppliers:supplier_edit', s.pk) }}"
+                           class="btn btn-sm btn-light border" title="编辑">
+                            <i class="bi bi-pencil"></i>
+                        </a>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="5" class="text-center text-muted py-4 small">暂无供应商</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+```
+
+> 为节省篇幅，上面的示例省略了分页控件；实际项目可参考
+> `components/jinja2/components/component_list.html` 中的 `page_obj` /
+> `querystring()` 写法补上上一页/下一页。
+
+表单页 `supplier_form.html`（复用 `form_field` 宏）：
+
+```html
+{% extends "base.html" %}
+{% from "components/_form_field.html" import form_field %}
+{% block title %}{% if action == 'create' %}新增供应商{% else %}编辑供应商{% endif %} · ECIMS{% endblock %}
+
+{% block content %}
+<h1 class="h4 mb-4 fw-semibold">
+    {% if action == 'create' %}新增供应商{% else %}编辑供应商{% endif %}
+</h1>
+
+<form method="post" novalidate>
+    {{ csrf_input }}
+    {% if form.non_field_errors() %}
+    <div class="alert alert-danger">
+        {% for error in form.non_field_errors() %}<div>{{ error }}</div>{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body">
+            <div class="row">
+                <div class="col-md-6 mb-3">{{ form_field(form.name) }}</div>
+                <div class="col-md-6 mb-3">{{ form_field(form.contact) }}</div>
+                <div class="col-md-6 mb-3">{{ form_field(form.phone) }}</div>
+                <div class="col-md-6 mb-3">{{ form_field(form.address) }}</div>
+                <div class="col-12 mb-3">{{ form_field(form.remark) }}</div>
+                <div class="col-12 mb-0">
+                    <div class="form-check">
+                        {{ form.is_active }}
+                        <label class="form-check-label" for="{{ form.is_active.id_for_label }}">
+                            {{ form.is_active.label }}
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="d-flex gap-2 mb-5">
+        <button type="submit" class="btn btn-primary shadow-sm">
+            <i class="bi bi-check-lg me-1"></i>保存
+        </button>
+        <a href="{{ url('suppliers:supplier_list') }}" class="btn btn-light border">取消</a>
+    </div>
+</form>
+{% endblock %}
+```
+
+> 模板路径必须是 `<app>/jinja2/<app>/文件名.html`。`APP_DIRS=True` 时
+> Django 会自动搜索每个应用的 `jinja2/` 目录。
+
+### 8.8 导航入口
+
+`ECIMS/components/jinja2/base.html` 的侧边栏中加一项：
+
+```html
+<li class="nav-item">
+    <a class="nav-link {{ nav_active('suppliers:supplier') }}"
+       href="{{ url('suppliers:supplier_list') }}">
+        <i class="bi bi-truck"></i> 供应商管理
+    </a>
+</li>
+```
+
+### 8.9 测试
+
+`ECIMS/suppliers/tests.py`：
+
+```python
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from .models import Supplier
+
+
+class SupplierViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = get_user_model().objects.create_user(
+            username="supplier-user", password="test-pass-123",
+        )
+        cls.superuser = get_user_model().objects.create_superuser(
+            username="supplier-root", email="root@example.com",
+            password="test-pass-123",
+        )
+        cls.supplier = Supplier.objects.create(name="立创商城")
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def test_list_requires_login(self):
+        self.client.logout()
+        response = self.client.get(reverse("suppliers:supplier_list"))
+        self.assertEqual(response.status_code, 302)
+
+    def test_list_shows_supplier(self):
+        response = self.client.get(reverse("suppliers:supplier_list"))
+        self.assertContains(response, "立创商城")
+
+    def test_normal_user_cannot_create(self):
+        response = self.client.get(reverse("suppliers:supplier_create"))
+        self.assertEqual(response.status_code, 403)
+
+    def test_superuser_can_create(self):
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("suppliers:supplier_create"),
+            {"name": "村田", "contact": "张三", "phone": "13800000000",
+             "address": "", "remark": "", "is_active": "on"},
+        )
+        self.assertRedirects(response, reverse("suppliers:supplier_list"))
+        self.assertTrue(Supplier.objects.filter(name="村田").exists())
+```
+
+运行：
+
+```powershell
+..\django\Scripts\python.exe manage.py test suppliers -v 2
+```
+
+### 8.10 收尾检查
+
+```powershell
+..\django\Scripts\python.exe manage.py check
+..\django\Scripts\python.exe manage.py makemigrations --check --dry-run   # 应输出 No changes detected
+..\django\Scripts\python.exe manage.py test
+```
+
+---
+
+## 9. 修改已有模块的常见任务
+
+### 9.1 给元件增加一个字段（最典型）
+
+以增加「制造商料号 `mpn`」为例。元件字段会牵动多个页面/导出/标签，
+按下面顺序改，避免漏项：
+
+| 序号 | 文件 | 改什么 |
+| --- | --- | --- |
+| 1 | `components/models.py` | 加字段，如 `mpn = models.CharField("制造商料号", max_length=100, blank=True, db_index=True)` |
+| 2 | 迁移 | `makemigrations components` + `migrate` |
+| 3 | `components/forms.py` | `Meta.fields` 加入 `"mpn"`（需要时加 widget） |
+| 4 | `components/jinja2/components/component_form.html` | 在「基本/规格参数」卡片加 `{{ form_field(form.mpn) }}` |
+| 5 | `components/jinja2/components/component_detail.html` | 规格表格加一行 `<th>制造商料号</th><td>{{ component.mpn|default("—", true) }}</td>` |
+| 6 | `components/admin.py` | 对应 `fieldsets` 中加入 `"mpn"` |
+| 7 | `labels/exports.py` | **两处同时改**：`COMPONENT_EXPORT_COLUMNS` 加列，`_component_row()` 按相同顺序加值 |
+| 8 | `labels/services.py` | 若标签上要打印，在 `build_label_layout()` 中 `add_line(...)`；同时给 `LabelTemplate` 加开关字段（见 9.5） |
+| 9 | `components/jinja2/components/component_list.html` | 如果列表要展示 |
+| 10 | `components/tests.py` | 表单测试数据、详情页断言等 |
+
+注意事项：
+
+- 给**已有数据**加非空字段时，必须给默认值或允许 `blank=True/null=True`，
+  否则 `migrate` 会要求交互输入；
+- 导出列与数据行顺序必须严格一致，否则 Excel 会错列；
+- 标签版面行数有限，新增行会挤压现有内容，预览确认后再批量打印。
+
+### 9.2 给列表加筛选条件
+
+以元件列表按「供应商」筛选为例：
+
+1. `components/views.py::component_list`：
+
+```python
+supplier = (request.GET.get("supplier") or "").strip()
+if supplier:
+    qs = qs.filter(supplier__icontains=supplier)
+
+# 传给模板
+"filters": {..., "supplier": supplier},
+```
+
+2. `components/jinja2/components/component_list.html` 的筛选表单中加输入框：
+
+```html
+<div class="col-md-3">
+    <label class="form-label small text-muted mb-1">供应商</label>
+    <input type="text" name="supplier" value="{{ filters.supplier }}" class="form-control">
+</div>
+```
+
+3. 分页链接已经用 `{{ querystring(page=...) }}` 自动保留筛选条件，无需额外改。
+
+4. 对应测试：
+
+```python
+response = self.client.get(reverse("components:component_list"), {"supplier": "Yageo"})
+self.assertContains(response, "贴片电阻 10kΩ")
+self.assertNotContains(response, "贴片电容 100nF")
+```
+
+### 9.3 修改表单校验 / 字段联动
+
+- 单字段：`def clean_<字段名>(self)`；
+- 多字段：`def clean(self)`（先 `cleaned = super().clean()`）；
+- 把错误挂到具体字段：`self.add_error("uid", "...")`；
+- 非字段错误会显示在表单顶部（模板已渲染 `form.non_field_errors()`）；
+- 只在前端隐藏不够，服务端必须再校验。
+
+示例（元件型号不能包含空格）：
+
+```python
+def clean_model_number(self):
+    model_number = (self.cleaned_data["model_number"] or "").strip()
+    if " " in model_number:
+        raise ValidationError("型号/料号不能包含空格")
+    return model_number
+```
+
+**编辑页只读、新增可填**的字段写法参考 `ComponentForm.__init__`：
+
+```python
+if self.instance.pk:
+    self.fields["uid"].disabled = True
+```
+
+### 9.4 修改库存逻辑
+
+务必遵守 6.1 的模式。模板：
+
+```python
+from django.db import transaction
+from components.models import Component, StockRecord
+
+with transaction.atomic():
+    locked = Component.objects.select_for_update().get(pk=component.pk)
+    delta = -quantity              # 出库为负
+    quantity_after = locked.stock_quantity + delta
+    if quantity_after < 0:
+        messages.error(request, "库存不足")
+        return redirect(...)
+
+    StockRecord.objects.create(
+        component=locked,
+        record_type=StockRecord.RecordType.OUT,
+        quantity=delta,
+        quantity_after=quantity_after,
+        unit_price=locked.reference_price,
+        source_type="custom_source",   # 便于追溯来源
+        source_id=obj.pk,
+        operator=request.user,
+    )
+    locked.stock_quantity = quantity_after
+    locked.save(update_fields=["stock_quantity", "updated_at"])
+```
+
+不要做的事：
+
+- 不要只改 `stock_quantity` 不写流水；
+- 不要在循环外锁行、循环内多次扣减；
+- 不要用 `F()` 表达式绕过 `quantity_after` 快照（流水需要准确快照）。
+
+### 9.5 修改标签版面 / 新增打印字段
+
+链路：`LabelTemplate` 模型 → 迁移 → 表单/模板 → 打印服务。
+
+1. `labels/models.py`：加字段（如 `show_mpn`）；
+2. `labels/forms.py::LabelTemplateForm.Meta.fields` 加入；
+3. 模板 `labels/jinja2/labels/template_form.html` 中各字段是逐个渲染的，
+   「打印字段」区域还是显式列表 `[form.show_value, ...]`，记得把
+   `form.show_mpn` 也加进去；
+4. `labels/services.py::build_label_layout()` 加：
+
+```python
+if template.show_mpn and component.mpn:
+    add_line(f"料号：{component.mpn}", body_font)
+```
+
+5. `labels/admin.py` 的 `fieldsets` 加入；
+6. `labels/tests.py` 增加版面断言（`LabelLayoutTests` 里已有现成模式）；
+7. 预览页共用版面数据，无需单独改预览模板。
+
+### 9.6 修改权限
+
+- 页面级：`@login_required` + `PermissionDenied`；
+- 导航显示：模板里用 `{% if user.is_superuser %}` 控制按钮；
+- 数据级：查询集过滤（参考 `labels/views.py::_filter_print_records`
+  普通用户只看自己的记录）；
+- 新增审批人判断请复用 `requisitions/views.py::_is_approver()` 的语义
+  （`is_staff or is_superuser`），不要另起一套。
+
+### 9.7 修改 admin 后台
+
+- `list_display` / `list_filter` / `search_fields` 控制列表；
+- `fieldsets` 控制编辑页分组，新增字段必须出现在某个 fieldset 中，
+  否则不会显示；
+- `readonly_fields` 或 `get_readonly_fields()` 控制只读；
+- `autocomplete_fields` 需要被引用模型有 `search_fields`（`Category` 已有）；
+- 计算字段（如 `is_low_stock`）要加 `@admin.display(description="低库存")`。
+
+### 9.8 新增页面但不建新应用
+
+如果只是给现有模块加一个统计页：
+
+1. 在对应 `views.py` 写视图；
+2. 在 `urls.py` 加 `path(...)`；
+3. 在 `<app>/jinja2/<app>/` 新建模板；
+4. 在 `base.html` 或模块页面加入口；
+5. 写测试。
+
+### 9.9 修改申请单流程
+
+- 字段/校验：改 `requisitions/models.py`（`clean()`）和
+  `requisitions/forms.py`（表单字段与 `clean()`），两处都要改；
+- 审批动作：`requisitions/views.py::review_apply()`，注意
+  `transaction.atomic()`、库存校验、`StockRecord` 写入；
+- 状态：`ApplyStatus` 增加状态时，检查 `cancel_apply` / `review_apply`
+  以及模板中的状态筛选下拉；
+- 报损单的 `related_outbound` 逻辑同时存在于 `models.py`、`forms.py`、
+  `views.py` 三处，改动时一起看。
+
+---
+
+## 10. 测试与调试
+
+### 10.1 运行测试
+
+```powershell
+cd F:\Django_proj\Django_ECIMS\ECIMS
+
+# 全部
+..\django\Scripts\python.exe manage.py test
+
+# 单个应用
+..\django\Scripts\python.exe manage.py test components
+
+# 单个测试类 / 方法（-v 2 显示用例名）
+..\django\Scripts\python.exe manage.py test components.tests.ComponentUidTests -v 2
+
+# 只跑名称匹配的用例
+..\django\Scripts\python.exe manage.py test -k uid
+```
+
+当前基线：**144 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+
+### 10.2 测试文件分布
+
+| 文件 | 覆盖 |
+| --- | --- |
+| `components/tests.py` | Jinja2 助手、品类/元件页面、筛选、增改停用、库存登记、UID 行为 |
+| `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
+| `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出、扫码 |
+| `accounts/tests.py` | 登录/退出/权限 |
+
+### 10.3 写测试的常用套路
+
+```python
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+class XxxTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):          # 每个测试类只执行一次，速度快
+        cls.user = get_user_model().objects.create_superuser(...)
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def test_something(self):
+        response = self.client.post(reverse("app:view"), {...})
+        self.assertRedirects(response, reverse("app:list"))
+        self.assertTrue(Model.objects.filter(...).exists())
+```
+
+### 10.4 打印相关测试
+
+不要依赖真实打印机：
+
+```python
+from django.test import override_settings
+
+@override_settings(DTPWEB_DRY_RUN=True)
+class PrintViewTests(TestCase):
+    ...
+```
+
+需要模拟 dtpweb 时参考 `labels/tests.py::DTPWebServiceTests`
+（`patch.dict(sys.modules, {"dtpweb": fake_module})`）。
+
+### 10.5 调试方法
+
+```powershell
+# 打开交互式 shell（已加载 Django 配置）
+..\django\Scripts\python.exe manage.py shell
+
+# 查看模型生成的 SQL
+..\django\Scripts\python.exe manage.py sqlmigrate components 0003
+
+# 查看迁移状态
+..\django\Scripts\python.exe manage.py showmigrations
+
+# 备份数据库（改结构前建议执行）
+Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
+```
+
+常用排查顺序：
+
+1. 400/500 → 看 `runserver` 控制台完整报错；
+2. 模板空白/显示占位符 → 检查模板路径与变量名；DEBUG 下 Jinja2 用
+   `DebugUndefined`，拼错的变量不会抛错，容易“静默”出错；
+3. 页面 404 → 检查 `app_name` 命名空间与 `url()` 参数；
+4. 数据不更新 → 检查是否在 `transaction.atomic()` 内被异常回滚；
+5. 迁移报错 → 先 `showmigrations`，必要时回滚到上一个迁移再重生成。
+
+---
+
+## 11. 常见坑与约定
+
+1. **虚拟环境叫 `django`**：不是 `venv`，也不要用系统 Python。
+2. **Jinja2 不是 Django 模板**：
+   - 没有 `{% url %}`，用 `{{ url('app:name', pk) }}`；
+   - 没有 `{% load %}`；
+   - 过滤器带参数要加括号：`{{ dt|date("Y-m-d") }}`、`{{ price|floatformat(4) }}`；
+   - CSRF 用 `{{ csrf_input }}`；
+   - 字典遍历：`{% for k, v in component.extra_specs.items() %}`。
+3. **模板查找顺序**：Jinja2 后端优先，找不到才回退 Django 模板。
+   业务模板不要放在 DjangoTemplates 能命中但 Jinja2 不能的位置。
+4. **基模板位置特殊**：`base.html` 在 `components/jinja2/` 下，
+   依赖 `APP_DIRS=True` 被全站找到；不要在其他应用重复创建 `base.html`。
+5. **模板路径带应用名**：`<app>/jinja2/<app>/xxx.html`，`render()` 里写
+   `"<app>/xxx.html"`。
+6. **`USE_TZ=False`**：时间按本地时区存储；取日期用 `date.today()`，
+   不要用 `timezone.localdate()`（项目里已有注释提醒）。
+7. **数据库文件纳入版本库**：`ECIMS/db.sqlite3` 被 Git 跟踪，`migrate`
+   会修改它。改结构前先备份；提交前确认没有把测试数据带进库。
+8. **`__pycache__` 也被跟踪**：仓库历史上把 `.pyc` 放进了版本库，
+   `git status` 经常出现 `.pyc` 变更。提交业务代码时不要误提交它们；
+   彻底清理可执行（可选）：
+   `git rm -r --cached -- '*.pyc'` 并把它加入 `.gitignore`。
+9. **迁移别手改**：改模型后重新 `makemigrations`，不要手工编辑已应用的迁移。
+10. **唯一约束的双保险**：表单层 `validate_unique` 有提示，数据库层还有
+    `unique` 约束；并发写入仍可能抛 `IntegrityError`，需要时在视图捕获。
+11. **外键用字符串**：跨应用引用写成 `"components.Component"`，避免循环导入；
+    `components` 不要反向 import `labels` / `requisitions`。
+12. **软删除**：列表查询记得 `filter(is_active=True)`；新页面如果不想要
+    停用数据，也要加这个条件。
+13. **Excel 列顺序**：`exports.py` 中列定义与行数据必须一一对应。
+14. **打印依赖**：没有 dtpweb / 打印机时，标签页面会给出提示而不是崩溃；
+    本地调试可设 `DTPWEB_DRY_RUN = True`。
+15. **DEBUG 下的模板变量**：Jinja2 使用 `DebugUndefined`，拼错的变量不会抛错，
+    而是显示占位符或空值；改模板后务必打开页面确认。
+
+---
+
+## 12. 变更检查清单
+
+提交前逐项确认：
+
+- [ ] 模型改动已 `makemigrations` + `migrate`，`makemigrations --check --dry-run` 输出 `No changes detected`
+- [ ] 表单、详情页、列表页、admin、导出、标签等所有触点已同步（参考 9.1 表格）
+- [ ] 权限：新页面有 `@login_required`，敏感操作有角色判断，导航按钮按角色显示
+- [ ] 库存改动走事务 + 锁行 + `StockRecord`，并更新 `stock_quantity`
+- [ ] UID / 业务编号等唯一字段：留空自动生成、手填校验、重复有友好提示
+- [ ] `manage.py check` 无告警
+- [ ] `manage.py test` 全部通过（新增功能有对应用例）
+- [ ] 浏览器实际点一遍：新增、编辑、列表筛选、分页、返回、错误提示
+- [ ] 提交前 `git status` 检查，不误带 `db.sqlite3` 测试数据、`.pyc`、临时日志
+- [ ] 数据库结构变更前已备份 `db.sqlite3`
+
+---
+
+## 13. 附录：常用命令
+
+| 目的 | 命令（在 `ECIMS\` 目录下） |
+| --- | --- |
+| 启动开发服务器 | `..\django\Scripts\python.exe manage.py runserver` |
+| 数据库迁移 | `..\django\Scripts\python.exe manage.py migrate` |
+| 生成迁移 | `..\django\Scripts\python.exe manage.py makemigrations` |
+| 查看迁移状态 | `..\django\Scripts\python.exe manage.py showmigrations` |
+| 系统检查 | `..\django\Scripts\python.exe manage.py check` |
+| 跑全部测试 | `..\django\Scripts\python.exe manage.py test` |
+| 只跑某应用 | `..\django\Scripts\python.exe manage.py test components` |
+| 创建管理员 | `..\django\Scripts\python.exe manage.py createsuperuser` |
+| 交互式 shell | `..\django\Scripts\python.exe manage.py shell` |
+| 新建应用 | `..\django\Scripts\python.exe manage.py startapp <name>` |
+| 收集静态文件（生产） | `..\django\Scripts\python.exe manage.py collectstatic` |
+
+常用文件速查：
+
+| 想改什么 | 去哪里 |
+| --- | --- |
+| 应用注册 / 数据库 / 模板 / 打印配置 | `ECIMS/ECIMS/settings.py` |
+| 总路由 | `ECIMS/ECIMS/urls.py` |
+| 全站导航 / 布局 | `ECIMS/components/jinja2/base.html` |
+| 模板助手 / 全局函数 | `ECIMS/components/jinja2_env.py` |
+| 元件/品类/库存模型 | `ECIMS/components/models.py` |
+| 元件表单与库存登记 | `ECIMS/components/forms.py`、`views.py` |
+| 标签版面与打印 | `ECIMS/labels/services.py` |
+| Excel 导出 | `ECIMS/labels/exports.py` |
+| 申请与审批 | `ECIMS/requisitions/models.py`、`views.py` |
+
+---
+
+> 维护建议：每次完成一个功能，顺手补一条测试，并在本文档对应章节
+> 补一句「为什么这么做」。文档与代码同步，后续改动成本最低。

@@ -36,7 +36,7 @@ class ComponentForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = Component
         fields = (
-            "name", "model_number", "category", "manufacturer", "description",
+            "uid", "name", "model_number", "category", "manufacturer", "description",
             "package", "mount_type", "value", "tolerance",
             "voltage_rating", "power_rating", "extra_specs",
             "safety_stock", "unit", "storage_location", "batch_number",
@@ -58,9 +58,24 @@ class ComponentForm(BootstrapFormMixin, forms.ModelForm):
         self.fields["extra_specs"].error_messages["invalid"] = (
             '请输入合法的 JSON，例如 {"温度系数": "±100ppm"}'
         )
+        self.fields["uid"].widget.attrs.update({
+            "placeholder": "留空自动生成，如 3f2b6c1e-...",
+            "autocomplete": "off",
+        })
         if self.instance.pk:
+            # UID 已用于标签二维码、打印记录与扫码链接，创建后只读展示
+            self.fields["uid"].disabled = True
+            self.fields["uid"].help_text = "创建后不可修改；用于标签二维码与扫码查询"
             # 已存在的元件不允许再填“初始入库”，库存只能走流水
             self.fields.pop("initial_stock")
+        else:
+            # 模型字段有 default=uuid.uuid4，ModelForm 会把它当初始值显示；
+            # 新增页要保持“空着即自动生成”，所以这里清空初始值。
+            self.initial["uid"] = None
+            self.fields["uid"].initial = None
+            self.fields["uid"].help_text = (
+                "留空则自动生成 UUID；如需与外部标签系统一致，可手动填写"
+            )
 
     def clean(self):
         cleaned = super().clean()

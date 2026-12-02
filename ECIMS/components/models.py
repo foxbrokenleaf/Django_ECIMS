@@ -57,9 +57,15 @@ class Component(models.Model):
         THT = "THT", "插件"
         OTHER = "OTHER", "其他"
 
-    # 唯一标识：创建时自动生成，全局唯一且不可编辑
+    # 唯一标识：新增时可手动填写，留空则自动生成；创建后不再修改。
+    # 标签二维码（qr_content="uid"）与扫码查询（labels:scan）都以它定位元件。
     uid = models.UUIDField(
-        "唯一标识符ID", default=uuid.uuid4, editable=False, unique=True,
+        "唯一标识符ID",
+        default=uuid.uuid4,
+        editable=True,
+        blank=True,
+        unique=True,
+        help_text="留空时自动生成；用于标签二维码与扫码查询，创建后不可修改",
     )
 
     # 基本信息
@@ -149,6 +155,12 @@ class Component(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.model_number})"
+
+    def save(self, *args, **kwargs):
+        """兜底：任何入口（表单、admin、脚本导入）留空 UID 都自动分配。"""
+        if not self.uid:
+            self.uid = uuid.uuid4()
+        super().save(*args, **kwargs)
 
     @property
     def is_low_stock(self):

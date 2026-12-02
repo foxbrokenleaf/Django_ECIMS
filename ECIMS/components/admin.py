@@ -1,6 +1,17 @@
+from django import forms
 from django.contrib import admin
 
 from .models import Category, Component, StockRecord
+
+
+class ComponentAdminForm(forms.ModelForm):
+    """后台新增时 UID 默认留空，与网页表单保持一致（留空自动生成）。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            self.initial["uid"] = None
+            self.fields["uid"].initial = None
 
 
 @admin.register(Category)
@@ -12,13 +23,14 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Component)
 class ComponentAdmin(admin.ModelAdmin):
+    form = ComponentAdminForm
     list_display = (
         "model_number", "name", "uid", "category", "package",
         "stock_quantity", "safety_stock", "is_low_stock", "is_active",
     )
     list_filter = ("category", "mount_type", "is_active", "manufacturer")
     search_fields = ("name", "model_number", "uid", "value", "description")
-    readonly_fields = ("uid", "stock_quantity", "created_at", "updated_at")
+    readonly_fields = ("stock_quantity", "created_at", "updated_at")
     autocomplete_fields = ("category",)
     fieldsets = (
         ("基本信息", {
@@ -38,6 +50,13 @@ class ComponentAdmin(admin.ModelAdmin):
             "fields": ("is_active", "created_by", "created_at", "updated_at")
         }),
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        """新增时允许手动填 UID；编辑时只读，避免改掉已被标签引用的 UID。"""
+        readonly = list(self.readonly_fields)
+        if obj is not None:
+            readonly.append("uid")
+        return readonly
 
 
 @admin.register(StockRecord)
