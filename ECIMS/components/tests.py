@@ -1,16 +1,62 @@
 """components 应用测试：Jinja2 模板助手 + 品类/元件管理视图。"""
 
+import io
 import uuid
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import QueryDict
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
+from openpyxl import Workbook
 
 from . import jinja2_env
 from .forms import ComponentForm
+from .importers import IMPORT_HEADERS
 from .models import Category, Component, StockRecord
+
+
+def build_import_file(rows, headers=None, filename="components.xlsx"):
+    """构造一个用于批量导入测试的 xlsx 文件。"""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(list(headers or IMPORT_HEADERS))
+    for row in rows:
+        sheet.append(list(row))
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return SimpleUploadedFile(
+        filename,
+        buffer.getvalue(),
+        content_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+    )
+
+
+def import_row(**overrides):
+    """一行合法的元件导入数据（按 IMPORT_HEADERS 顺序）。"""
+    values = {
+        "name": "导入电阻", "model_number": "IMP-1", "category": "电阻",
+        "code": "", "manufacturer": "Yageo", "package": "0603",
+        "mount_type": "贴片", "value": "1kΩ", "tolerance": "1%",
+        "voltage": "50V", "power": "0.1W", "unit": "个",
+        "safety_stock": 5, "initial_stock": 10, "location": "A柜",
+        "batch": "B1", "price": "0.0100", "supplier": "立创商城",
+        "description": "导入测试", "extra_specs": '{"温度系数": "±100ppm"}',
+        "uid": "",
+    }
+    values.update(overrides)
+    return [
+        values["name"], values["model_number"], values["category"],
+        values["code"], values["manufacturer"], values["package"],
+        values["mount_type"], values["value"], values["tolerance"],
+        values["voltage"], values["power"], values["unit"],
+        values["safety_stock"], values["initial_stock"], values["location"],
+        values["batch"], values["price"], values["supplier"],
+        values["description"], values["extra_specs"], values["uid"],
+    ]
 
 
 def render_template(source, **context):
@@ -331,6 +377,25 @@ class CategoryFormViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "新增品类")
         self.assertContains(response, 'name="parent"')
+        self.assertNotContains(response, 'name="code"')
+        self.assertContains(response, "自动生成")
+
+    def test_create_category_generates_code(self):
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("components:category_create"),
+            {"name": "自动编码品类", "parent": ""},
+        )
+        self.assertEqual(response.status_code, 302)
+
+        category = Category.objects.get(name="自动编码品类")
+        self.assertTrue(category.code.startswith("CAT-"))
+        self.assertEqual(len(category.code), 36)
+
+    def test_category_codes_are_unique(self):
+        first = Category.objects.create(name="自动编码 A")
+        second = Category.objects.create(name="自动编码 B")
+        self.assertNotEqual(first.code, second.code)
 
     def test_normal_user_cannot_open_create_page(self):
         response = self.client.get(reverse("components:category_create"))
@@ -744,4 +809,124 @@ class ComponentViewTests(TestCase):
         self.assertContains(response, "温度系数")
         # 类型徽章由 record_type_badge() 渲染
         self.assertContains(response, "bg-success-subtle")
+
+
+class ComponentImportViewTests(TestCase):
+    """批量导入页面：模板下载、成功导入与逐行错误。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.superuser = get_user_model().objects.create_superuser(
+            username="import-root", email="import@example.com",
+            password="test-pass-123",
+        )
+        cls.user = get_user_model().objects.create_user(
+            username="import-user", password="test-pass-123",
+        )
+        cls.category = Category.objects.create(name="电阻")
+
+    def setUp(self):
+        self.client.force_login(self.superuser)
+
+    def test_import_page_renders(self):
+        response = self.client.get(reverse("components:component_import"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "批量导入元件")
+        self.assertContains(response, "下载导入模板")
+        self.assertContains(response, 'enctype="multipart/form-data"')
+
+    def test_template_download(self):
+        response = self.client.get(reverse("components:component_import_template"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertIn("filename*=UTF-8''", response["Content-Disposition"])
+
+    def test_import_creates_component_with_initial_stock(self):
+        upload = build_import_file([import_row()])
+        response = self.client.post(
+            reverse("components:component_import"), {"file": upload},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "导入结果")
+        component = Component.objects.get(model_number="IMP-1")
+        self.assertEqual(component.name, "导入电阻")
+        self.assertEqual(component.category, self.category)
+        self.assertEqual(component.stock_quantity, 10)
+        self.assertEqual(component.extra_specs, {"温度系数": "±100ppm"})
+        self.assertEqual(component.stock_records.get().quantity, 10)
+
+    def test_import_reports_row_errors(self):
+        upload = build_import_file([import_row(category="不存在的品类")])
+        response = self.client.post(
+            reverse("components:component_import"), {"file": upload},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "失败")
+        self.assertContains(response, "不存在")
+        self.assertFalse(Component.objects.filter(model_number="IMP-1").exists())
+
+    def test_normal_user_cannot_import(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("components:component_import"))
+        self.assertEqual(response.status_code, 403)
+
+
+class ComponentBulkDeleteViewTests(TestCase):
+    """列表页批量停用（软删除）。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = get_user_model().objects.create_user(
+            username="bulk-user", password="test-pass-123",
+        )
+        cls.category = Category.objects.create(name="批量测试品类")
+        cls.first = Component.objects.create(
+            name="批量元件一", model_number="BULK-DEL-1", category=cls.category,
+        )
+        cls.second = Component.objects.create(
+            name="批量元件二", model_number="BULK-DEL-2", category=cls.category,
+        )
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def test_bulk_delete_multiple(self):
+        response = self.client.post(
+            reverse("components:component_bulk_delete"),
+            {"component_ids": [self.first.pk, self.second.pk]},
+        )
+        self.assertRedirects(response, reverse("components:component_list"))
+
+        self.first.refresh_from_db()
+        self.second.refresh_from_db()
+        self.assertFalse(self.first.is_active)
+        self.assertFalse(self.second.is_active)
+        self.assertTrue(Component.objects.filter(pk=self.first.pk).exists())
+
+    def test_bulk_delete_single(self):
+        self.client.post(
+            reverse("components:component_bulk_delete"),
+            {"component_ids": [self.first.pk]},
+        )
+        self.first.refresh_from_db()
+        self.second.refresh_from_db()
+        self.assertFalse(self.first.is_active)
+        self.assertTrue(self.second.is_active)
+
+    def test_bulk_delete_requires_post(self):
+        response = self.client.get(reverse("components:component_bulk_delete"))
+        self.assertEqual(response.status_code, 405)
+
+    def test_empty_selection_does_nothing(self):
+        response = self.client.post(
+            reverse("components:component_bulk_delete"), {}
+        )
+        self.assertRedirects(response, reverse("components:component_list"))
+        self.first.refresh_from_db()
+        self.assertTrue(self.first.is_active)
 

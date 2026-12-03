@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>{% if action == 'edit' %}编辑{% else %}新增{% endif %}品类</h2>
+<p>品类编码由系统自动生成（唯一 ID），无需填写。</p>
 
 <form method="post">
   {{ csrf_input }}
   {% if category %}
     <input type="text" name="name" value="{{ category.name }}" placeholder="名称" required>
-    <input type="text" name="code" value="{{ category.code }}" placeholder="编码">
     <textarea name="description">{{ category.description }}</textarea>
     <select name="parent">
       <option value="">— 无上级 —</option>
@@ -18,7 +18,6 @@
     </select>
   {% else %}
     <input type="text" name="name" placeholder="名称" required>
-    <input type="text" name="code" placeholder="编码">
     <textarea name="description" placeholder="描述"></textarea>
     <select name="parent">
       <option value="">— 无上级 —</option>

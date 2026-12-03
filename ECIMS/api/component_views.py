@@ -6,9 +6,16 @@ import uuid
 from django.core.paginator import Paginator
 from django.db import IntegrityError
 from django.db.models import F
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from components.forms import ComponentForm, StockAdjustForm
+from components.importers import (
+    ImportFileError,
+    build_import_template,
+    import_components,
+    xlsx_response as import_template_response,
+)
 from components.models import (
     Category,
     Component,
@@ -198,22 +205,18 @@ def category_create(request):
     if not name:
         return error_response("品类名称不能为空。", 400, "validation_error")
 
-    code = (payload.get("code") or "").strip()
     parent = _resolve_parent(payload.get("parent"), category=None)
     if parent is _INVALID:
         return error_response("上级品类不存在。", 400, "invalid_parent")
-    if not _code_available(code):
-        return error_response("品类编码已存在。", 400, "duplicate_code")
 
     try:
         category = Category.objects.create(
             name=name,
-            code=code,
             parent=parent,
             description=(payload.get("description") or ""),
         )
     except IntegrityError:
-        return error_response("品类名称或编码已存在。", 400, "duplicate_category")
+        return error_response("品类名称已存在。", 400, "duplicate_category")
 
     return json_response(category_payload(category), status=201)
 
@@ -237,12 +240,6 @@ def category_edit(request, pk):
             return error_response("品类名称不能为空。", 400, "validation_error")
         category.name = name
 
-    if "code" in payload:
-        code = (payload.get("code") or "").strip()
-        if not _code_available(code, exclude_pk=category.pk):
-            return error_response("品类编码已存在。", 400, "duplicate_code")
-        category.code = code
-
     if "description" in payload:
         category.description = payload.get("description") or ""
 
@@ -257,7 +254,7 @@ def category_edit(request, pk):
     try:
         category.save()
     except IntegrityError:
-        return error_response("品类名称或编码已存在。", 400, "duplicate_category")
+        return error_response("品类名称已存在。", 400, "duplicate_category")
 
     return json_response(category_payload(category))
 
@@ -297,14 +294,6 @@ def _resolve_parent(value, category):
             return _INVALID
     parent = Category.objects.filter(pk=parent_id).first()
     return parent if parent is not None else _INVALID
-
-
-def _code_available(code, exclude_pk=None):
-    """品类编码唯一性预检（空编码同样只能存在一个）。"""
-    qs = Category.objects.filter(code=code)
-    if exclude_pk is not None:
-        qs = qs.exclude(pk=exclude_pk)
-    return not qs.exists()
 
 
 # ------------------------------------------------------------------ 元件
@@ -366,6 +355,64 @@ def component_create(request):
         component_payload(component, request=request, include_records=True),
         status=201,
     )
+
+
+@csrf_exempt
+@api_methods(["POST"])
+@api_auth_required
+def component_import(request):
+    """批量导入元件（multipart 上传 file，仅超级用户）。"""
+    if not request.user.is_superuser:
+        return forbidden_response("只有超级用户可以批量导入元件。")
+
+    uploaded = request.FILES.get("file")
+    if uploaded is None:
+        return error_response("请上传 file 字段（.xlsx/.csv）。", 400, "missing_file")
+
+    try:
+        result = import_components(uploaded, request.user)
+    except ImportFileError as exc:
+        return error_response(str(exc), 400, "invalid_file")
+    return json_response(result)
+
+
+@csrf_exempt
+@api_methods(["GET"])
+@api_auth_required
+def component_import_template(request):
+    """下载批量导入模板（xlsx，仅超级用户）。"""
+    if not request.user.is_superuser:
+        return forbidden_response("只有超级用户可以下载导入模板。")
+    return import_template_response(build_import_template())
+
+
+@csrf_exempt
+@api_methods(["POST", "DELETE"])
+@api_auth_required
+def component_bulk_delete(request):
+    """批量停用元件（软删除，支持单个或多个 ID）。"""
+    payload = parse_body(request) or {}
+    raw_ids = payload.get("ids") or payload.get("component_ids") or []
+    if isinstance(raw_ids, (int, str)):
+        raw_ids = [raw_ids]
+
+    ids = []
+    for value in raw_ids:
+        try:
+            ids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    if not ids:
+        return error_response("请提供 ids / component_ids 数组。", 400, "no_ids")
+
+    updated = Component.objects.filter(
+        pk__in=ids, is_active=True,
+    ).update(is_active=False, updated_at=timezone.now())
+    return json_response({
+        "detail": f"已停用 {updated} 个元件，历史流水已保留。",
+        "updated": updated,
+        "requested": len(ids),
+    })
 
 
 @csrf_exempt

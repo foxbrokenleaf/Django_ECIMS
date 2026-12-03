@@ -9,10 +9,22 @@ from decimal import Decimal
 User = get_user_model()
 
 
+def generate_category_code():
+    """品类编码：系统生成的唯一 ID，格式 CAT-<UUID4 十六进制>。"""
+    return f"CAT-{uuid.uuid4().hex.upper()}"
+
+
 class Category(models.Model):
     """品类：支持多级分类，如 电阻 -> 贴片电阻 -> 0603"""
     name = models.CharField("品类名称", max_length=100)
-    code = models.CharField("品类编码", max_length=50, unique=True, blank=True)
+    code = models.CharField(
+        "品类编码",
+        max_length=50,
+        unique=True,
+        editable=False,
+        default=generate_category_code,
+        help_text="系统自动生成的唯一 ID，创建后不可修改",
+    )
     parent = models.ForeignKey(
         "self",
         verbose_name="上级品类",
@@ -28,7 +40,7 @@ class Category(models.Model):
     class Meta:
         verbose_name = "品类"
         verbose_name_plural = "品类"
-        ordering = ["code", "name"]
+        ordering = ["name"]
         constraints = [
             models.UniqueConstraint(
                 fields=["parent", "name"],
@@ -38,6 +50,14 @@ class Category(models.Model):
 
     def __str__(self):
         return f"{self.parent} / {self.name}" if self.parent else self.name
+
+    def save(self, *args, **kwargs):
+        """兜底：编码为空时自动补一个，保证任何入口都不会出现空编码。"""
+        if not self.code:
+            self.code = generate_category_code()
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"code"}
+        super().save(*args, **kwargs)
 
     @property
     def full_path(self):

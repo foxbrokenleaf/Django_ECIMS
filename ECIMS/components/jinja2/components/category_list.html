@@ -45,7 +45,7 @@
         <table class="table table-hover align-middle mb-0">
             <thead>
                 <tr class="table-light">
-                    <th class="ps-4" style="width: 120px;">编码</th>
+                    <th class="ps-4" style="width: 250px;">编码</th>
                     <th>名称</th>
                     <th style="width: 200px;">上级品类</th>
                     <th style="width: 160px;">创建时间</th>
@@ -57,7 +57,8 @@
                 <tr>
                     <td class="ps-4">
                         {% if c.code %}
-                            <code class="text-primary bg-primary-subtle px-2 py-1 rounded">
+                            <code class="text-primary bg-primary-subtle px-2 py-1 rounded small"
+                                  title="{{ c.code }}">
                                 {{ c.code }}
                             </code>
                         {% else %}

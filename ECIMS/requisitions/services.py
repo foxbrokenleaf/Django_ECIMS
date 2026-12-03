@@ -72,11 +72,11 @@ def review_apply(apply_obj, kind, user, action, note=""):
         raise ApplyError("无效操作", "invalid_action")
 
     with transaction.atomic():
-        # 入库申请且未选库内元件：审批通过时先自动建档，再入库
+        # 入库申请且未选库内元件：审批通过时先自动建档，再入库。
+        # 品类编码已改为系统自动生成，因此取第一个启用品类作为兜底。
         if kind == "inbound" and not apply_obj.component_id and action == "approve":
             default_category = (
-                Category.objects.filter(code="TEMP", is_active=True).first()
-                or Category.objects.filter(is_active=True).first()
+                Category.objects.filter(is_active=True).order_by("pk").first()
             )
             if default_category is None:
                 raise ApplyError(

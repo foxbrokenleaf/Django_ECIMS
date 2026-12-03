@@ -5,9 +5,17 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .forms import ComponentForm, StockAdjustForm
+from .importers import (
+    MAX_IMPORT_ROWS,
+    ImportFileError,
+    build_import_template,
+    import_components,
+    xlsx_response,
+)
 from .models import (
     Category,
     Component,
@@ -55,14 +63,13 @@ def category_create(request):
 
     if request.method == "POST":
         name = request.POST.get("name")
-        code = request.POST.get("code")
         parent_id = request.POST.get("parent") or None
         description = request.POST.get("description", "")
         if not name:
             messages.error(request, "品类名称不能为空")
         else:
             Category.objects.create(
-                name=name, code=code or "",
+                name=name,
                 parent_id=parent_id, description=description,
             )
             messages.success(request, f"品类「{name}」创建成功")
@@ -78,7 +85,6 @@ def category_edit(request, pk):
     category = get_object_or_404(Category, pk=pk)
     if request.method == "POST":
         category.name = request.POST.get("name", category.name)
-        category.code = request.POST.get("code", category.code)
         category.description = request.POST.get("description", category.description)
         parent_id = request.POST.get("parent") or None
         if parent_id and int(parent_id) != category.pk:
@@ -151,6 +157,47 @@ def component_list(request):
 
 
 @login_required
+def component_import(request):
+    """批量导入元件（xlsx/csv，仅超级用户）。"""
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以批量导入元件。")
+
+    result = None
+    if request.method == "POST":
+        uploaded = request.FILES.get("file")
+        if uploaded is None:
+            messages.error(request, "请选择要导入的 .xlsx 或 .csv 文件。")
+        else:
+            try:
+                result = import_components(uploaded, request.user)
+            except ImportFileError as exc:
+                messages.error(request, str(exc))
+            else:
+                if result["created"]:
+                    messages.success(
+                        request, f"成功导入 {result['created']} 个元件。",
+                    )
+                if result["failed"]:
+                    messages.warning(
+                        request,
+                        f"{result['failed']} 行导入失败，请查看下方错误明细。",
+                    )
+
+    return render(request, "components/component_import.html", {
+        "result": result,
+        "max_rows": MAX_IMPORT_ROWS,
+    })
+
+
+@login_required
+def component_import_template(request):
+    """下载批量导入模板（仅超级用户）。"""
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以下载导入模板。")
+    return xlsx_response(build_import_template())
+
+
+@login_required
 def component_detail(request, pk):
     component = get_object_or_404(
         Component.objects.select_related("category", "created_by"), pk=pk
@@ -211,6 +258,25 @@ def component_delete(request, pk):
         messages.success(request, f"元件「{component.name}」已停用，历史流水已保留")
         return redirect("components:component_list")
     return render(request, "components/component_confirm_delete.html", {"component": component})
+
+
+@login_required
+@require_POST
+def component_bulk_delete(request):
+    """批量停用元件（软删除，支持单个或多个）。"""
+    ids = [
+        int(value) for value in request.POST.getlist("component_ids")
+        if str(value).isdigit()
+    ]
+    if not ids:
+        messages.warning(request, "请先勾选需要停用的元件。")
+        return redirect("components:component_list")
+
+    updated = Component.objects.filter(
+        pk__in=ids, is_active=True,
+    ).update(is_active=False, updated_at=timezone.now())
+    messages.success(request, f"已停用 {updated} 个元件，历史流水已保留。")
+    return redirect("components:component_list")
 
 
 @login_required

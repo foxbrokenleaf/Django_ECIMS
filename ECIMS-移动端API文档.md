@@ -200,7 +200,7 @@ Authorization: Bearer <token>
 | 登记出入库 | ✅ | ✅ |
 | 提交/取消自己的申请 | ✅ | ✅ |
 | 审批申请 | ❌（需 `is_staff`） | ✅ |
-| 新增元件 / 新增品类 | ❌ | ✅ |
+| 新增元件 / 新增品类 / 批量导入 | ❌ | ✅ |
 | 标签模板维护、标签打印页的模板新增 | ❌ | ✅ |
 | 用户列表 / 创建用户 | ❌ | ✅ |
 | 标签打印、查看自己的打印记录 | ✅ | ✅ |
@@ -239,6 +239,9 @@ Authorization: Bearer <token>
 | --- | --- | --- | --- |
 | GET | `/api/v1/components/` | 元件列表/搜索 | 登录 |
 | POST | `/api/v1/components/create/` | 新增元件（可带初始入库） | 超级用户 |
+| POST | `/api/v1/components/import/` | 批量导入元件（xlsx/csv） | 超级用户 |
+| GET | `/api/v1/components/import/template/` | 下载导入模板 xlsx | 超级用户 |
+| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量停用元件 | 登录 |
 | GET | `/api/v1/components/{id}/` | 元件详情 + 最近流水 | 登录 |
 | PUT/PATCH/POST | `/api/v1/components/{id}/edit/` | 编辑元件 | 登录 |
 | POST/DELETE | `/api/v1/components/{id}/delete/` | 停用元件 | 登录 |
@@ -356,7 +359,7 @@ Authorization: Bearer <token>
     {
       "id": 1,
       "name": "电阻",
-      "code": "RES",
+      "code": "CAT-3D1D2A268C764F00B6C859DA46700008",
       "parent_id": null,
       "full_path": "电阻",
       "is_active": true
@@ -384,21 +387,22 @@ Authorization: Bearer <token>
 ```json
 {
   "name": "贴片电阻",
-  "code": "RES-SMD",
   "parent": 1,
   "description": "0603/0805 常用电阻"
 }
 ```
 
-成功 `201`。`code` 留空时只允许存在一个空编码品类；重复会返回
-`duplicate_code`。
+成功 `201`。品类编码由系统自动生成（形如
+`CAT-3D1D2A268C764F00B6C859DA46700008`），无需也不能在请求中指定；
+编辑时同样不能修改。
 
 ### 6.3 编辑品类
 
 `PUT/PATCH/POST /api/v1/categories/{id}/edit/`
 
-支持部分字段：`name`、`code`、`parent`、`description`。
+支持部分字段：`name`、`parent`、`description`。
 `parent` 不能是自己或自己的子孙，否则返回 `invalid_parent`。
+`code` 由系统生成，传入会被忽略。
 
 ```json
 {"name": "贴片电阻（新）", "parent": 1}
@@ -431,7 +435,7 @@ Authorization: Bearer <token>
 | `has_stock` | 传 `1` 只看库存 > 0 的元件 |
 | `page` / `page_size` | 分页 |
 
-响应字段见 7.6。
+响应字段见 7.8。
 
 ### 7.2 详情 / 扫码
 
@@ -532,7 +536,69 @@ Authorization: Bearer <token>
 
 库存不足返回 `400 insufficient_stock`，事务回滚。
 
-### 7.6 元件字段说明
+### 7.6 批量导入元件
+
+`POST /api/v1/components/import/`（超级用户）
+
+`multipart/form-data`，文件字段名为 `file`，支持 `.xlsx` / `.csv`，
+单次最多 1000 行。表头与网页模板一致：
+
+```
+元件名称 | 型号/料号 | 品类 | 品类编码 | 制造商 | 封装 | 安装方式 |
+参数值 | 精度/容差 | 额定电压 | 额定功率 | 单位 | 安全库存 |
+初始库存 | 存放位置 | 批次号 | 参考单价 | 供应商 | 描述 | 扩展参数 | UID
+```
+
+必填：`元件名称`、`型号/料号`，以及 `品类`（完整路径或全局唯一名称）
+或 `品类编码` 二者之一。其余列可空。
+
+响应 `200`：
+
+```json
+{
+  "total": 2,
+  "created": 1,
+  "failed": 1,
+  "errors": [
+    {
+      "row": 3,
+      "message": "品类「不存在的品类」不存在（若名称不唯一，请填写完整路径）",
+      "name": "导入失败的元件",
+      "model_number": "BAD-1"
+    }
+  ],
+  "errors_truncated": false
+}
+```
+
+- 每行独立事务，成功行落库、失败行不影响其它行；
+- 型号+制造商重复、UID 重复的行会跳过并报错；
+- `初始库存 > 0` 会生成入库流水。
+
+模板下载：`GET /api/v1/components/import/template/`（xlsx，超级用户）。
+
+### 7.7 批量停用元件
+
+`POST /api/v1/components/bulk-delete/`（也支持 `DELETE`）
+
+```json
+{"ids": [12, 13, 14]}
+```
+
+成功 `200`：
+
+```json
+{
+  "detail": "已停用 3 个元件，历史流水已保留。",
+  "updated": 3,
+  "requested": 3
+}
+```
+
+软删除，只把 `is_active` 置为 `false`；单个 ID 也适用（传数组或单个数字）。
+`component_ids` 也可作为 `ids` 的别名。
+
+### 7.8 元件字段说明
 
 | 字段 | 说明 |
 | --- | --- |
@@ -673,8 +739,7 @@ Authorization: Bearer <token>
 `action` 取 `approve` / `reject`。
 
 - 审批通过会同步变更库存并写 `StockRecord`；
-- 入库申请使用自定义名称时，会先自动建档（品类优先 `code="TEMP"`，
-  否则取第一个启用品类）；
+- 入库申请使用自定义名称时，会先自动建档（取第一个启用品类作为归类的兜底）；
 - 出库/报损导致库存为负时返回 `400 insufficient_stock`，库存不变；
 - 重复审批返回 `400 invalid_status`。
 
@@ -858,8 +923,10 @@ Authorization: Bearer <token>
 | 400 | `invalid_action` | 审批动作不是 approve/reject |
 | 400 | `no_category` | 入库申请自动建档时系统没有可用品类 |
 | 400 | `invalid_parent` | 品类上级不存在或会形成循环 |
-| 400 | `duplicate_code` | 品类编码重复 |
-| 400 | `duplicate_category` | 品类名称/编码冲突 |
+| 400 | `duplicate_category` | 品类名称冲突 |
+| 400 | `missing_file` | 批量导入未上传文件 |
+| 400 | `invalid_file` | 导入文件格式/表头/行数不合法 |
+| 400 | `no_ids` | 批量停用未提供 ID |
 | 400 | `no_components` | 打印未选择元件 |
 | 400 | `no_printer` | 未检测到可用打印机 |
 | 400 | `too_many_labels` | 单次打印超过 500 张 |

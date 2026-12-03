@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}批量导入元件 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:component_list') }}" class="text-decoration-none">元件管理</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">批量导入</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-upload text-primary me-2"></i>批量导入元件
+        </h1>
+        <p class="text-muted small mb-0">
+            支持 .xlsx / .csv，单次最多 {{ max_rows }} 行；每行独立校验，失败的行不会影响其它行。
+        </p>
+    </div>
+    <a href="{{ url('components:component_import_template') }}" class="btn btn-light border">
+        <i class="bi bi-download me-1"></i> 下载导入模板
+    </a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-file-earmark-arrow-up text-primary me-2"></i>选择文件
+            </div>
+            <form method="post" enctype="multipart/form-data" class="card-body">
+                {{ csrf_input }}
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="importFile">
+                        导入文件 <span class="text-danger">*</span>
+                    </label>
+                    <input type="file" name="file" id="importFile" class="form-control"
+                           accept=".xlsx,.csv" required>
+                    <div class="form-text">建议先下载模板，按模板表头填写后再上传。</div>
+                </div>
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-upload me-1"></i>开始导入
+                </button>
+                <a href="{{ url('components:component_list') }}" class="btn btn-light border">返回列表</a>
+            </form>
+        </div>
+
+        {% if result %}
+        <div class="card border-0 shadow-sm mt-3">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-clipboard-check text-primary me-2"></i>导入结果
+            </div>
+            <div class="card-body">
+                <div class="d-flex flex-wrap gap-4 small">
+                    <span>总行数 <strong class="text-dark">{{ result.total }}</strong></span>
+                    <span>成功 <strong class="text-success">{{ result.created }}</strong></span>
+                    <span>失败 <strong class="text-danger">{{ result.failed }}</strong></span>
+                </div>
+                {% if result.errors %}
+                <div class="table-responsive mt-3">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr class="table-light">
+                                <th style="width: 70px;">行号</th>
+                                <th style="width: 180px;">元件 / 型号</th>
+                                <th>错误原因</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for error in result.errors %}
+                            <tr>
+                                <td class="small text-muted">{{ error.row }}</td>
+                                <td class="small">
+                                    {{ error.name or "—" }}
+                                    {% if error.model_number %}
+                                        <code class="d-block text-muted">{{ error.model_number }}</code>
+                                    {% endif %}
+                                </td>
+                                <td class="small text-danger">{{ error.message }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if result.errors_truncated %}
+                <div class="form-text text-danger mt-2">
+                    错误较多，仅显示前 {{ result.errors|length }} 条。
+                </div>
+                {% endif %}
+                {% else %}
+                <div class="alert alert-success py-2 px-3 small mt-3 mb-0">
+                    <i class="bi bi-check-circle me-1"></i>所有行都导入成功。
+                </div>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-info-circle text-primary me-2"></i>填写说明
+            </div>
+            <div class="card-body small text-muted">
+                <p class="mb-2"><strong class="text-dark">必填列</strong></p>
+                <ul class="mb-3">
+                    <li>元件名称</li>
+                    <li>型号/料号</li>
+                    <li>品类（完整路径，或全局唯一名称）；也可填品类编码</li>
+                </ul>
+                <p class="mb-2"><strong class="text-dark">可选列</strong></p>
+                <p class="mb-3">
+                    制造商、封装、安装方式、参数值、精度、额定电压/功率、单位、
+                    安全库存、初始库存、存放位置、批次号、参考单价、供应商、描述、
+                    扩展参数、UID。
+                </p>
+                <p class="mb-2"><strong class="text-dark">注意</strong></p>
+                <ul class="mb-0">
+                    <li>安装方式可填 贴片/插件/其他 或 SMD/THT/OTHER，留空默认贴片。</li>
+                    <li>扩展参数填 JSON，如 <code>{"温度系数": "±100ppm"}</code>。</li>
+                    <li>UID 留空自动生成；初始库存大于 0 会生成入库流水。</li>
+                    <li>型号+制造商重复、UID 重复的行会跳过并提示。</li>
+                    <li>品类编码由系统自动生成，一般无需填写。</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}

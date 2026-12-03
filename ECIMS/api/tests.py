@@ -1,14 +1,18 @@
 """移动端 API 测试：认证、元件查询、品类、库存流水与出入库。"""
 
+import io
 import json
 import uuid
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import Workbook
 
+from components.importers import IMPORT_HEADERS
 from components.models import Category, Component, StockRecord
 from labels.models import LabelPrintRecord, LabelTemplate
 from requisitions.models import ApplyStatus, InboundApply, OutboundApply
@@ -16,6 +20,39 @@ from requisitions.models import ApplyStatus, InboundApply, OutboundApply
 from .models import ApiToken
 
 User = get_user_model()
+
+
+def build_import_file(rows, filename="components.xlsx"):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(IMPORT_HEADERS)
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return SimpleUploadedFile(
+        filename,
+        buffer.getvalue(),
+        content_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+    )
+
+
+def import_row(**overrides):
+    values = {
+        "name": "API 导入电阻", "model_number": "API-IMP-1", "category": "电阻",
+        "manufacturer": "Yageo", "package": "0603", "mount_type": "贴片",
+        "value": "1kΩ", "unit": "个", "safety_stock": 5, "initial_stock": 10,
+        "price": "0.0100",
+    }
+    values.update(overrides)
+    return [
+        values["name"], values["model_number"], values["category"], "",
+        values["manufacturer"], values["package"], values["mount_type"],
+        values["value"], "", "", "", values["unit"], values["safety_stock"],
+        values["initial_stock"], "", "", values["price"], "", "", "{}", "",
+    ]
 
 
 class ApiTestBase(TestCase):
@@ -511,6 +548,53 @@ class ComponentWriteApiTests(ApiTestBase):
         self.assertFalse(self.component.is_active)
         self.assertTrue(Component.objects.filter(pk=self.component.pk).exists())
 
+    def test_import_components(self):
+        upload = build_import_file([import_row()])
+        response = self.client.post(
+            reverse("api:component_import"),
+            {"file": upload},
+            headers=self.auth_headers(self.super_token),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["created"], 1)
+
+        component = Component.objects.get(model_number="API-IMP-1")
+        self.assertEqual(component.category, self.category)
+        self.assertEqual(component.stock_quantity, 10)
+        self.assertEqual(component.stock_records.get().quantity, 10)
+
+    def test_import_requires_superuser(self):
+        upload = build_import_file([import_row()])
+        response = self.client.post(
+            reverse("api:component_import"),
+            {"file": upload},
+            headers=self.auth_headers(self.obtain_token()),
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Component.objects.filter(model_number="API-IMP-1").exists())
+
+    def test_import_template_downloads(self):
+        response = self.client.get(
+            reverse("api:component_import_template"),
+            headers=self.auth_headers(self.super_token),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "spreadsheetml", response["Content-Type"],
+        )
+
+    def test_bulk_delete_components(self):
+        response = self.json_request(
+            "post", "api:component_bulk_delete",
+            {"ids": [self.component.pk]},
+            token=self.obtain_token(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["updated"], 1)
+        self.component.refresh_from_db()
+        self.assertFalse(self.component.is_active)
+        self.assertTrue(Component.objects.filter(pk=self.component.pk).exists())
+
 
 class CategoryWriteApiTests(ApiTestBase):
     def setUp(self):
@@ -519,12 +603,13 @@ class CategoryWriteApiTests(ApiTestBase):
     def test_create_category_and_detail(self):
         response = self.json_request(
             "post", "api:category_create",
-            {"name": "贴片电阻", "code": "RES-API-SMD", "parent": self.category.pk},
+            {"name": "贴片电阻", "parent": self.category.pk},
             token=self.super_token,
         )
         self.assertEqual(response.status_code, 201)
         payload = response.json()
         self.assertEqual(payload["parent_id"], self.category.pk)
+        self.assertTrue(payload["code"].startswith("CAT-"))
 
         detail = self.json_request(
             "get", "api:category_detail",
@@ -536,19 +621,35 @@ class CategoryWriteApiTests(ApiTestBase):
     def test_create_category_requires_superuser(self):
         response = self.json_request(
             "post", "api:category_create",
-            {"name": "无权限", "code": "NO-PERM"},
+            {"name": "无权限"},
             token=self.obtain_token(),
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_duplicate_code_rejected(self):
-        response = self.json_request(
+    def test_category_code_auto_generated_and_unique(self):
+        first = self.json_request(
             "post", "api:category_create",
-            {"name": "重复编码", "code": self.category.code},
-            token=self.super_token,
+            {"name": "自动编码 A"}, token=self.super_token,
+        ).json()
+        second = self.json_request(
+            "post", "api:category_create",
+            {"name": "自动编码 B"}, token=self.super_token,
+        ).json()
+
+        self.assertTrue(first["code"].startswith("CAT-"))
+        self.assertTrue(second["code"].startswith("CAT-"))
+        self.assertNotEqual(first["code"], second["code"])
+
+    def test_edit_category_ignores_code(self):
+        original_code = self.category.code
+        response = self.json_request(
+            "patch", "api:category_edit",
+            {"code": "MANUAL-CODE"},
+            token=self.super_token, args=[self.category.pk],
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["code"], "duplicate_code")
+        self.assertEqual(response.status_code, 200)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.code, original_code)
 
     def test_edit_category_rejects_cycle(self):
         child = Category.objects.create(

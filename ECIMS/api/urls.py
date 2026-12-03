@@ -46,6 +46,21 @@ urlpatterns = [
         name="component_create",
     ),
     path(
+        "components/import/",
+        component_views.component_import,
+        name="component_import",
+    ),
+    path(
+        "components/import/template/",
+        component_views.component_import_template,
+        name="component_import_template",
+    ),
+    path(
+        "components/bulk-delete/",
+        component_views.component_bulk_delete,
+        name="component_bulk_delete",
+    ),
+    path(
         "components/<int:pk>/",
         component_views.component_detail,
         name="component_detail",

@@ -7,6 +7,13 @@ app_name = "components"
 urlpatterns = [
     path("", views.component_list, name="component_list"),
     path("create/", views.component_create, name="component_create"),
+    path("import/", views.component_import, name="component_import"),
+    path(
+        "import/template/",
+        views.component_import_template,
+        name="component_import_template",
+    ),
+    path("bulk-delete/", views.component_bulk_delete, name="component_bulk_delete"),
     path("<int:pk>/", views.component_detail, name="component_detail"),
     path("<int:pk>/edit/", views.component_edit, name="component_edit"),
     path("<int:pk>/delete/", views.component_delete, name="component_delete"),

@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 46 秒，225 个用例）
+# 跑全部测试（约 2 分钟，241 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -101,7 +101,8 @@ Django_ECIMS/
 │   │   ├── urls.py
 │   │   ├── admin.py
 │   │   ├── jinja2_env.py         # Jinja2 全局函数与过滤器
-│   │   ├── services.py           # 库存变动服务（网页与 API 共用）
+│   │   ├── services.py           # 新增元件、库存变动服务（网页与 API 共用）
+│   │   ├── importers.py          # 批量导入解析/模板生成
 │   │   ├── jinja2/
 │   │   │   ├── base.html         # ★ 全站基模板
 │   │   │   └── components/*.html # 品类/元件页面
@@ -267,12 +268,15 @@ TEMPLATES = [
 | --- | --- | --- | --- |
 | GET | `/components/` | `components:component_list` | 登录 |
 | GET/POST | `/components/create/` | `components:component_create` | 登录 + **超级用户** |
+| GET/POST | `/components/import/` | `components:component_import` | 登录 + **超级用户** |
+| GET | `/components/import/template/` | `components:component_import_template` | 登录 + **超级用户** |
+| POST | `/components/bulk-delete/` | `components:component_bulk_delete` | 登录（批量软删除） |
 | GET | `/components/<int:pk>/` | `components:component_detail` | 登录 |
 | GET/POST | `/components/<int:pk>/edit/` | `components:component_edit` | 登录 |
 | GET/POST | `/components/<int:pk>/delete/` | `components:component_delete` | 登录（软删除：`is_active=False`） |
 | POST | `/components/<int:pk>/stock/` | `components:component_stock` | 登录 |
 | GET | `/components/categories/` | `components:category_list` | 登录 |
-| GET/POST | `/components/categories/create/` | `components:category_create` | 登录 + **超级用户** |
+| GET/POST | `/components/categories/create/` | `components:category_create` | 登录 + **超级用户**（编码自动生成） |
 | GET | `/components/categories/<int:pk>/` | `components:category_detail` | 登录 |
 | GET/POST | `/components/categories/<int:pk>/edit/` | `components:category_edit` | 登录 |
 | GET/POST | `/components/categories/<int:pk>/delete/` | `components:category_delete` | 登录（软删除：`is_active=False`） |
@@ -351,6 +355,9 @@ Authorization: Bearer <token>
 | POST/DELETE | `/api/v1/categories/<id>/delete/` | 停用品类 |
 | GET | `/api/v1/components/` | 元件列表/搜索（支持 UUID） |
 | POST | `/api/v1/components/create/` | 新增元件（含初始入库/附件） |
+| POST | `/api/v1/components/import/` | 批量导入元件（xlsx/csv） |
+| GET | `/api/v1/components/import/template/` | 下载导入模板 |
+| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量停用元件 |
 | GET | `/api/v1/components/<id>/` | 元件详情 + 最近流水 |
 | PUT/PATCH/POST | `/api/v1/components/<id>/edit/` | 编辑元件 |
 | POST/DELETE | `/api/v1/components/<id>/delete/` | 停用元件 |
@@ -390,7 +397,7 @@ Authorization: Bearer <token>
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `name` | CharField(100) | 品类名称 |
-| `code` | CharField(50, unique, blank) | 品类编码 |
+| `code` | CharField(50, unique, editable=False) | 系统自动生成的唯一 ID（`CAT-` + UUID），创建后不可修改 |
 | `parent` | FK(self, null) | 上级品类，支持多级树 |
 | `description` | TextField | 描述 |
 | `is_active` | Boolean | 启用；删除页面实际是停用 |
@@ -486,13 +493,16 @@ Authorization: Bearer <token>
 
 | 应用 | 当前迁移 |
 | --- | --- |
-| components | `0001_initial` → `0002_component_uid` → `0003_alter_component_uid` |
+| components | `0001_initial` → `0002_component_uid` → `0003_alter_component_uid` → `0004_alter_category_options_alter_category_code` |
 | requisitions | `0001_initial` → `0002_…` → `0003_…` → `0004_damageapply_related_outbound` |
 | labels | `0001_initial` → `0002_…gap…` |
 | api | `0001_initial`（ApiToken） |
 
 `0003_alter_component_uid` 只是把 `uid` 的表单属性（可编辑、可留空、帮助文本）
 同步到迁移状态，**不改变数据库列**；仍建议执行一次 `migrate` 记录状态。
+
+`0004_alter_category_options_alter_category_code` 把品类编码改为系统生成
+唯一 ID，并通过数据迁移把历史品类的旧编码全部替换为 `CAT-...`。
 
 ---
 
@@ -530,7 +540,8 @@ Authorization: Bearer <token>
 - 非审批人只能看到自己的申请；
 - 只有 `pending` 状态可以取消/审批，重复操作会给出提示；
 - 入库申请若没选库内元件：审批通过时先按 `custom_name` / `custom_model`
-  自动建档，品类优先取 `code="TEMP"`，没有则取第一个启用品类；
+  自动建档，品类取第一个启用品类（品类编码已改为自动生成，不再依赖
+  `code="TEMP"`）；
 - 报损申请在提交时就会校验：关联的使用申请必须已通过、元件一致、
   报损数量不能超过原申请数量，且当前库存足够扣减。
 
@@ -1171,6 +1182,7 @@ class SupplierViewTests(TestCase):
 | 10 | `components/tests.py` | 表单测试数据、详情页断言等 |
 | 11 | `api/serializers.py` | 如果移动端也要这个字段，在 `component_payload()` 中补上 |
 | 12 | `api/tests.py` | API 输出字段/筛选的断言（按需） |
+| 13 | `components/importers.py` | 批量导入模板/行映射中同步新字段（如需要批量导入） |
 
 注意事项：
 
@@ -1333,6 +1345,55 @@ if template.show_mpn and component.mpn:
 - 报损单的 `related_outbound` 逻辑同时存在于 `models.py`、`forms.py`、
   `views.py` 三处，改动时一起看。
 
+### 9.10 批量导入 / 批量停用元件
+
+**批量导入**：
+
+- 网页入口：`/components/import/`（超级用户），可下载模板；
+- API 入口：`POST /api/v1/components/import/`（multipart，字段 `file`）；
+- 核心代码在 `components/importers.py`：
+  - `IMPORT_HEADERS`：允许的表头；
+  - `_row_form_data()`：表头 → `ComponentForm` 字段的映射；
+  - `import_components()`：逐行校验、逐行事务、汇总错误；
+  - `build_import_template()`：模板与填写说明。
+- 品类列支持完整路径、全局唯一名称，或品类编码；
+- 型号+制造商重复、UID 重复的行会跳过并记录行号；
+- 每行独立事务，失败行不影响其它行；单次最多 1000 行。
+
+增加导入列时，需要同时改：`IMPORT_HEADERS`、`_row_form_data()`、
+`build_import_template()` 的示例/列宽/说明、`ComponentForm.Meta.fields`
+以及导入测试。
+
+**批量停用**：
+
+- 网页：元件列表勾选后「批量停用所选」，POST 到
+  `/components/bulk-delete/`；
+- API：`POST /api/v1/components/bulk-delete/`，body 为
+  `{"ids": [1, 2]}`；
+- 与单个停用一样是软删除（`is_active=False`），不物理删除，
+  历史流水和申请单保留。
+
+### 9.11 品类编码规则
+
+品类编码已改为系统生成的唯一 ID：
+
+```python
+# components/models.py
+def generate_category_code():
+    return f"CAT-{uuid.uuid4().hex.upper()}"
+```
+
+- 字段：`code = CharField(..., unique=True, editable=False, default=generate_category_code)`；
+- 新增/编辑品类时不再填写编码，网页、API、admin 都不显示编码输入；
+- 迁移 `0004_...` 已把历史品类编码全部替换为新的 `CAT-...`；
+- `Category.save()` 兜底：编码为空时自动生成；
+- 入库申请自动建档不再依赖 `code="TEMP"`，改为取第一个启用品类。
+
+如需修改编码格式（例如换成纯 UUID 或更短的前缀），改
+`generate_category_code()` 后新增迁移；历史数据可用
+`RunPython` 批量重写，参考
+`components/migrations/0004_alter_category_options_alter_category_code.py`。
+
 ---
 
 ## 10. 测试与调试
@@ -1355,7 +1416,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**225 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**241 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1475,6 +1536,8 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - [ ] 模型改动已 `makemigrations` + `migrate`，`makemigrations --check --dry-run` 输出 `No changes detected`
 - [ ] 表单、详情页、列表页、admin、导出、标签等所有触点已同步（参考 9.1 表格）
 - [ ] 如果移动端需要新字段，`api/serializers.py` 与 API 文档已同步
+- [ ] 批量导入相关改动（表头、模板、行映射）已同步并测试
+- [ ] 品类编码保持自动生成，历史数据迁移已执行
 - [ ] 权限：新页面有 `@login_required`，敏感操作有角色判断，导航按钮按角色显示
 - [ ] 库存改动走事务 + 锁行 + `StockRecord`，并更新 `stock_quantity`
 - [ ] UID / 业务编号等唯一字段：留空自动生成、手填校验、重复有友好提示
@@ -1495,8 +1558,9 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 
 - Token 登录 / 退出 / 当前用户 / 个人中心概览；
 - 用户列表、创建普通用户/超级用户（超级用户）；
-- 品类 CRUD（列表、详情、新增、编辑、停用）；
+- 品类 CRUD（列表、详情、新增、编辑、停用，编码自动生成）；
 - 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、停用、初始入库）；
+- 批量导入元件（xlsx/csv、逐行报错）与批量停用；
 - 库存流水与出入库/盘点登记；
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；
 - 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
@@ -1530,8 +1594,9 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `api/serializers.py` | 元件/品类/流水/申请/标签/用户的 JSON 结构 |
 | `api/urls.py` | `/api/v1/` 路由 |
 | `api/admin.py` | 令牌后台（只读，删除即吊销） |
-| `api/tests.py` | 77 个接口测试 |
+| `api/tests.py` | 82 个接口测试 |
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
+| `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
 | `requisitions/services.py` | 申请提交与审批服务（网页与 API 共用） |
 | `labels/queries.py` | 标签页元件/打印记录筛选（网页与 API 共用） |
 | `settings.py` | `INSTALLED_APPS`、`API_TOKEN_TTL_DAYS`（默认 30 天） |
