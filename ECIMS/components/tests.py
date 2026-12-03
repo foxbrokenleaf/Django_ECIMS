@@ -73,11 +73,16 @@ def count_action(html, title):
 
 
 class StaticSettingsTests(SimpleTestCase):
-    """后台静态资源路径必须是绝对路径，否则 /admin/ 的 CSS/JS 会 404。"""
+    """后台静态资源路径与 DEBUG=False 时的静态文件服务。"""
 
     def test_static_url_is_absolute(self):
         self.assertTrue(settings.STATIC_URL.startswith("/"))
         self.assertTrue(static("admin/css/base.css").startswith("/static/"))
+
+    def test_admin_css_is_served(self):
+        response = self.client.get("/static/admin/css/base.css")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/css", response["Content-Type"])
 
 
 class QuerystringFunctionTests(SimpleTestCase):

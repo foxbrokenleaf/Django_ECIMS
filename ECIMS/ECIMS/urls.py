@@ -18,8 +18,10 @@ Including another URLconf
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import path, include
+from django.contrib.staticfiles.views import serve as staticfiles_serve
+from django.urls import include, path, re_path
 from django.views.generic import RedirectView
+from django.views.static import serve as media_serve
 
 urlpatterns = [
     path(
@@ -37,4 +39,20 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+else:
+    # DEBUG=False 时 runserver 不会再自动服务静态文件，导致 /admin/ 的
+    # CSS/JS 404、后台显示错乱。这里补两个轻量路由，方便局域网直连；
+    # 公网/正式部署建议改用 Nginx 或 WhiteNoise，并移除本段。
+    urlpatterns += [
+        re_path(
+            r"^static/(?P<path>.*)$",
+            staticfiles_serve,
+            {"insecure": True},
+        ),
+        re_path(
+            r"^media/(?P<path>.*)$",
+            media_serve,
+            {"document_root": settings.MEDIA_ROOT},
+        ),
+    ]
 

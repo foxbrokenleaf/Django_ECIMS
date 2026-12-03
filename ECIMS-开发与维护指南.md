@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 50 秒，249 个用例）
+# 跑全部测试（约 50 秒，250 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -1436,7 +1436,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**249 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**250 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1546,8 +1546,10 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
     本地调试可设 `DTPWEB_DRY_RUN = True`。
 15. **DEBUG 下的模板变量**：Jinja2 使用 `DebugUndefined`，拼错的变量不会抛错，
     而是显示占位符或空值；改模板后务必打开页面确认。
-16. **`STATIC_URL` 必须以 `/` 开头**：当前为 `"/static/"`；如果写成
-    `"static/"`，`/admin/` 的 CSS/JS 会被解析成相对路径而 404，后台显示错乱。
+16. **`STATIC_URL` 必须以 `/` 开头**：当前为 `"/static/"`。另外项目
+    `DEBUG = False`，`runserver` 不再自动服务静态文件；`ECIMS/urls.py`
+    在非 DEBUG 时补了 `/static/` 与 `/media/` 路由，后台才能正常加载
+    CSS/JS。公网部署建议改用 Nginx/WhiteNoise 并移除该路由。
 
 ---
 
