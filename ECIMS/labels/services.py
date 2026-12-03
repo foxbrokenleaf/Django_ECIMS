@@ -9,11 +9,25 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
+import io
 import logging
 
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _silence_dtpweb_stdout(func):
+    """屏蔽 dtpweb SDK 内部的大量调试 print，避免污染服务端日志。"""
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return func(*args, **kwargs)
+
+    return wrapper
 
 # 单次提交的安全上限，避免误操作一次生成过多标签
 MAX_COPIES = 100
@@ -121,6 +135,7 @@ def _dry_run_printer():
     }
 
 
+@_silence_dtpweb_stdout
 def list_printers():
     """检测打印服务并返回打印机列表。
 
@@ -458,6 +473,7 @@ def _draw_layout(api, layout):
     return ok
 
 
+@_silence_dtpweb_stdout
 def print_labels(components, template, copies=1, printer_key=""):
     """调用 dtpweb 打印标签。
 

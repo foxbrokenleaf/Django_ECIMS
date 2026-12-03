@@ -195,12 +195,12 @@ Authorization: Bearer <token>
 | 操作 | 普通登录用户 | 超级用户 |
 | --- | --- | --- |
 | 查询品类/元件/库存/申请/标签 | ✅ | ✅ |
-| 元件编辑、停用 | ✅ | ✅ |
+| 元件编辑、删除 | ✅ | ✅ |
 | 品类编辑、停用 | ✅ | ✅ |
 | 登记出入库 | ✅ | ✅ |
 | 提交/取消自己的申请 | ✅ | ✅ |
 | 审批申请 | ❌（需 `is_staff`） | ✅ |
-| 新增元件 / 新增品类 / 批量导入 | ❌ | ✅ |
+| 新增元件 / 新增品类 / 批量导入 / 批量新增子品类 | ❌ | ✅ |
 | 标签模板维护、标签打印页的模板新增 | ❌ | ✅ |
 | 用户列表 / 创建用户 | ❌ | ✅ |
 | 标签打印、查看自己的打印记录 | ✅ | ✅ |
@@ -229,6 +229,7 @@ Authorization: Bearer <token>
 | --- | --- | --- | --- |
 | GET | `/api/v1/categories/` | 启用品类列表 | 登录 |
 | POST | `/api/v1/categories/create/` | 新增品类 | 超级用户 |
+| POST | `/api/v1/categories/bulk-create/` | 批量新增子品类 | 超级用户 |
 | GET | `/api/v1/categories/{id}/` | 品类详情（子类 + 元件） | 登录 |
 | PUT/PATCH/POST | `/api/v1/categories/{id}/edit/` | 编辑品类 | 登录 |
 | POST/DELETE | `/api/v1/categories/{id}/delete/` | 停用品类 | 登录 |
@@ -241,10 +242,10 @@ Authorization: Bearer <token>
 | POST | `/api/v1/components/create/` | 新增元件（可带初始入库） | 超级用户 |
 | POST | `/api/v1/components/import/` | 批量导入元件（xlsx/csv） | 超级用户 |
 | GET | `/api/v1/components/import/template/` | 下载导入模板 xlsx | 超级用户 |
-| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量停用元件 | 登录 |
+| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量删除元件 | 登录 |
 | GET | `/api/v1/components/{id}/` | 元件详情 + 最近流水 | 登录 |
 | PUT/PATCH/POST | `/api/v1/components/{id}/edit/` | 编辑元件 | 登录 |
-| POST/DELETE | `/api/v1/components/{id}/delete/` | 停用元件 | 登录 |
+| POST/DELETE | `/api/v1/components/{id}/delete/` | 删除元件 | 登录 |
 | GET | `/api/v1/components/uid/{uid}/` | 按 UUID 查询（扫码） | 登录 |
 | GET | `/api/v1/components/{id}/stock-records/` | 库存流水分页 | 登录 |
 | POST | `/api/v1/components/{id}/stock/` | 登记出入库/盘点 | 登录 |
@@ -418,6 +419,36 @@ Authorization: Bearer <token>
 {"detail": "品类已停用。", "category": {"id": 2, "is_active": false}}
 ```
 
+### 6.5 批量新增子品类
+
+`POST /api/v1/categories/bulk-create/`（超级用户）
+
+```json
+{
+  "parent": 1,
+  "names": ["0603", "0805", "1206"]
+}
+```
+
+- `parent` 为空/不传时创建为顶级品类；
+- 每行一个名称，同名子品类会跳过；
+- 品类编码自动生成；
+- 单次最多 200 个。
+
+响应 `200`：
+
+```json
+{
+  "total": 3,
+  "created": [
+    {"id": 5, "name": "0603", "parent_id": 1, "code": "CAT-..."},
+    {"id": 6, "name": "1206", "parent_id": 1, "code": "CAT-..."}
+  ],
+  "skipped": ["0805"],
+  "errors": []
+}
+```
+
 ---
 
 ## 7. 元件与库存
@@ -506,9 +537,10 @@ Authorization: Bearer <token>
 - `stock_quantity` 只读，库存只能通过出入库接口变更；
 - 上传新附件同样使用 multipart，字段名 `datasheet` / `image`。
 
-### 7.5 停用元件 / 库存
+### 7.5 删除元件 / 库存
 
-- `POST/DELETE /api/v1/components/{id}/delete/`：软删除，历史流水保留；
+- `POST/DELETE /api/v1/components/{id}/delete/`：**直接从数据库删除**，
+  库存流水一并级联删除；若元件已被申请单引用，返回 `409 protected`；
 - `GET /api/v1/components/{id}/stock-records/`：流水分页；
 - `POST /api/v1/components/{id}/stock/`：
 
@@ -577,7 +609,7 @@ Authorization: Bearer <token>
 
 模板下载：`GET /api/v1/components/import/template/`（xlsx，超级用户）。
 
-### 7.7 批量停用元件
+### 7.7 批量删除元件
 
 `POST /api/v1/components/bulk-delete/`（也支持 `DELETE`）
 
@@ -589,14 +621,18 @@ Authorization: Bearer <token>
 
 ```json
 {
-  "detail": "已停用 3 个元件，历史流水已保留。",
-  "updated": 3,
+  "detail": "已删除 2 个元件。",
+  "deleted": 2,
+  "protected": [
+    {"id": 14, "model_number": "RC0603-10K"}
+  ],
   "requested": 3
 }
 ```
 
-软删除，只把 `is_active` 置为 `false`；单个 ID 也适用（传数组或单个数字）。
-`component_ids` 也可作为 `ids` 的别名。
+直接从数据库删除；库存流水一并删除。单个 ID 也适用（传数组或单个数字）。
+`component_ids` 也可作为 `ids` 的别名。被申请单引用的元件不会被删除，
+会出现在 `protected` 中，可先处理相关申请单再删。
 
 ### 7.8 元件字段说明
 
@@ -926,13 +962,16 @@ Authorization: Bearer <token>
 | 400 | `duplicate_category` | 品类名称冲突 |
 | 400 | `missing_file` | 批量导入未上传文件 |
 | 400 | `invalid_file` | 导入文件格式/表头/行数不合法 |
-| 400 | `no_ids` | 批量停用未提供 ID |
+| 400 | `no_ids` | 批量删除未提供 ID |
+| 400 | `no_names` | 批量新增子品类未提供名称 |
+| 400 | `too_many` | 批量新增品类超过 200 个 |
 | 400 | `no_components` | 打印未选择元件 |
 | 400 | `no_printer` | 未检测到可用打印机 |
 | 400 | `too_many_labels` | 单次打印超过 500 张 |
 | 401 | `invalid_credentials` | 用户名或密码错误（账号停用也走这里） |
 | 401 | `unauthorized` | 缺少 token、token 无效/过期、用户被停用 |
 | 403 | `forbidden` | 无权执行（非超级用户/非审批人/非本人） |
+| 409 | `protected` | 元件已被申请单引用，无法删除 |
 | 404 | `not_found` | 品类/元件/申请/模板不存在 |
 | 405 | `method_not_allowed` | 请求方法不支持，响应带 `Allow` 头 |
 | 503 | `printer_unavailable` | 打印助手不可用 |

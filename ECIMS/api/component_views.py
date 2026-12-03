@@ -6,7 +6,7 @@ import uuid
 from django.core.paginator import Paginator
 from django.db import IntegrityError
 from django.db.models import F
-from django.utils import timezone
+from django.db.models.deletion import ProtectedError
 from django.views.decorators.csrf import csrf_exempt
 
 from components.forms import ComponentForm, StockAdjustForm
@@ -24,6 +24,7 @@ from components.models import (
 )
 from components.services import (
     InsufficientStock,
+    bulk_create_categories,
     create_component_from_form,
     register_stock_movement,
 )
@@ -222,6 +223,43 @@ def category_create(request):
 
 
 @csrf_exempt
+@api_methods(["POST"])
+@api_auth_required
+def category_bulk_create(request):
+    """在指定品类下批量创建子品类（超级用户）。"""
+    if not request.user.is_superuser:
+        return forbidden_response("只有超级用户可以批量新增品类。")
+
+    payload = parse_body(request)
+    if payload is None:
+        return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
+
+    parent = _resolve_parent(payload.get("parent"), category=None)
+    if parent is _INVALID:
+        return error_response("上级品类不存在。", 400, "invalid_parent")
+
+    names = payload.get("names") or payload.get("name_list") or []
+    if isinstance(names, str):
+        names = names.splitlines()
+    if not isinstance(names, (list, tuple)) or not any(
+        str(name).strip() for name in names
+    ):
+        return error_response("请提供 names 数组。", 400, "no_names")
+
+    try:
+        result = bulk_create_categories(parent, names)
+    except ValueError as exc:
+        return error_response(str(exc), 400, "too_many")
+
+    return json_response({
+        "total": result["total"],
+        "created": [category_payload(item) for item in result["created"]],
+        "skipped": result["skipped"],
+        "errors": result["errors"],
+    })
+
+
+@csrf_exempt
 @api_methods(["POST", "PUT", "PATCH"])
 @api_auth_required
 def category_edit(request, pk):
@@ -405,12 +443,22 @@ def component_bulk_delete(request):
     if not ids:
         return error_response("请提供 ids / component_ids 数组。", 400, "no_ids")
 
-    updated = Component.objects.filter(
-        pk__in=ids, is_active=True,
-    ).update(is_active=False, updated_at=timezone.now())
+    deleted = 0
+    protected = []
+    for component in Component.objects.filter(pk__in=ids):
+        try:
+            component.delete()
+        except ProtectedError:
+            protected.append({
+                "id": component.pk,
+                "model_number": component.model_number,
+            })
+        else:
+            deleted += 1
     return json_response({
-        "detail": f"已停用 {updated} 个元件，历史流水已保留。",
-        "updated": updated,
+        "detail": f"已删除 {deleted} 个元件。",
+        "deleted": deleted,
+        "protected": protected,
         "requested": len(ids),
     })
 
@@ -456,16 +504,25 @@ def component_edit(request, pk):
 @api_methods(["POST", "DELETE"])
 @api_auth_required
 def component_delete(request, pk):
-    """停用元件（软删除，历史流水保留）。"""
+    """删除元件（直接从数据库移除，历史流水级联删除）。"""
     component = _get_component(pk)
     if component is None:
         return error_response("元件不存在。", 404, "not_found")
 
-    component.is_active = False
-    component.save(update_fields=["is_active", "updated_at"])
+    model_number = component.model_number
+    try:
+        component.delete()
+    except ProtectedError:
+        return error_response(
+            f"元件「{model_number}」已被申请单引用，无法删除。",
+            409,
+            "protected",
+        )
+
     return json_response({
-        "detail": "元件已停用，历史流水已保留。",
-        "component": component_payload(component, request=request),
+        "detail": "元件已从数据库删除。",
+        "id": pk,
+        "model_number": model_number,
     })
 
 

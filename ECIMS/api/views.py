@@ -44,6 +44,7 @@ def api_root(request):
             "superusers": "/api/v1/users/superuser/",
             "categories": "/api/v1/categories/",
             "category_create": "/api/v1/categories/create/",
+            "category_bulk_create": "/api/v1/categories/bulk-create/",
             "category_detail": "/api/v1/categories/{id}/",
             "category_edit": "/api/v1/categories/{id}/edit/",
             "category_delete": "/api/v1/categories/{id}/delete/",

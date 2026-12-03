@@ -4,9 +4,11 @@
 ``register_stock_movement``，避免各处重复实现事务、锁行与库存校验逻辑。
 """
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
-from .models import Component, StockRecord
+from .models import Category, Component, StockRecord
+
+MAX_BULK_CATEGORIES = 200
 
 
 class InsufficientStock(Exception):
@@ -44,6 +46,51 @@ def create_component_from_form(form, user):
             component.stock_quantity = initial_stock
             component.save(update_fields=["stock_quantity", "updated_at"])
     return component
+
+
+def bulk_create_categories(parent, names):
+    """在指定品类下批量创建子品类（同名跳过，单条失败不影响其它条）。"""
+    normalized = []
+    seen = set()
+    for raw in names:
+        name = str(raw or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        normalized.append(name)
+
+    if len(normalized) > MAX_BULK_CATEGORIES:
+        raise ValueError(
+            f"单次最多创建 {MAX_BULK_CATEGORIES} 个品类，当前 {len(normalized)} 个。"
+        )
+
+    existing = set(
+        Category.objects.filter(parent=parent, name__in=normalized)
+        .values_list("name", flat=True)
+    )
+    created = []
+    skipped = []
+    errors = []
+
+    for name in normalized:
+        if name in existing:
+            skipped.append(name)
+            continue
+        if len(name) > 100:
+            errors.append({"name": name, "message": "品类名称不能超过 100 个字符。"})
+            continue
+        try:
+            created.append(Category.objects.create(name=name, parent=parent))
+            existing.add(name)
+        except IntegrityError:
+            errors.append({"name": name, "message": "同名品类已存在。"})
+
+    return {
+        "total": len(normalized),
+        "created": created,
+        "skipped": skipped,
+        "errors": errors,
+    }
 
 
 def register_stock_movement(

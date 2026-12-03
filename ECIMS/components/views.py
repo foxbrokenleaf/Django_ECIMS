@@ -4,8 +4,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import F
+from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .forms import ComponentForm, StockAdjustForm
@@ -23,7 +23,9 @@ from .models import (
     component_keyword_q,
 )
 from .services import (
+    MAX_BULK_CATEGORIES,
     InsufficientStock,
+    bulk_create_categories,
     create_component_from_form,
     register_stock_movement,
 )
@@ -77,6 +79,58 @@ def category_create(request):
     return render(request, "components/category_form.html", {
         "parents": Category.objects.filter(is_active=True),
         "action": "create",
+    })
+
+
+@login_required
+def category_bulk_create(request):
+    """在指定品类下批量创建子品类（仅超级用户）。"""
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以批量新增品类。")
+
+    parent_id = request.POST.get("parent") or request.GET.get("parent") or ""
+    names_text = request.POST.get("names", "")
+    result = None
+
+    if request.method == "POST":
+        parent = None
+        if parent_id:
+            if not str(parent_id).isdigit():
+                messages.error(request, "上级品类参数不正确。")
+                parent_id = ""
+            else:
+                parent = get_object_or_404(Category, pk=parent_id)
+
+        names = [line.strip() for line in names_text.splitlines() if line.strip()]
+        if not names:
+            messages.error(request, "请填写至少一个子品类名称。")
+        else:
+            try:
+                result = bulk_create_categories(parent, names)
+            except ValueError as exc:
+                messages.error(request, str(exc))
+            else:
+                if result["created"]:
+                    messages.success(
+                        request, f"成功创建 {len(result['created'])} 个子品类。",
+                    )
+                if result["skipped"]:
+                    messages.warning(
+                        request,
+                        f"{len(result['skipped'])} 个同名品类已存在，已跳过。",
+                    )
+                if result["errors"]:
+                    messages.error(
+                        request,
+                        f"{len(result['errors'])} 个品类创建失败，请查看下方明细。",
+                    )
+
+    return render(request, "components/category_bulk_create.html", {
+        "parents": Category.objects.filter(is_active=True),
+        "parent_id": str(parent_id),
+        "names": names_text,
+        "result": result,
+        "max_bulk": MAX_BULK_CATEGORIES,
     })
 
 
@@ -253,9 +307,17 @@ def component_edit(request, pk):
 def component_delete(request, pk):
     component = get_object_or_404(Component, pk=pk)
     if request.method == "POST":
-        component.is_active = False
-        component.save(update_fields=["is_active", "updated_at"])
-        messages.success(request, f"元件「{component.name}」已停用，历史流水已保留")
+        name = component.name
+        try:
+            component.delete()
+        except ProtectedError:
+            messages.error(
+                request,
+                f"元件「{name}」已被申请单引用，无法删除；请先处理相关申请。",
+            )
+            return redirect("components:component_detail", pk=pk)
+
+        messages.success(request, f"元件「{name}」已从数据库删除")
         return redirect("components:component_list")
     return render(request, "components/component_confirm_delete.html", {"component": component})
 
@@ -263,19 +325,34 @@ def component_delete(request, pk):
 @login_required
 @require_POST
 def component_bulk_delete(request):
-    """批量停用元件（软删除，支持单个或多个）。"""
+    """批量删除元件（直接从数据库移除）。"""
     ids = [
         int(value) for value in request.POST.getlist("component_ids")
         if str(value).isdigit()
     ]
     if not ids:
-        messages.warning(request, "请先勾选需要停用的元件。")
+        messages.warning(request, "请先勾选需要删除的元件。")
         return redirect("components:component_list")
 
-    updated = Component.objects.filter(
-        pk__in=ids, is_active=True,
-    ).update(is_active=False, updated_at=timezone.now())
-    messages.success(request, f"已停用 {updated} 个元件，历史流水已保留。")
+    deleted = 0
+    protected = []
+    for component in Component.objects.filter(pk__in=ids):
+        try:
+            component.delete()
+        except ProtectedError:
+            protected.append(component.model_number or component.name)
+        else:
+            deleted += 1
+
+    if deleted:
+        messages.success(request, f"已删除 {deleted} 个元件。")
+    if protected:
+        names = "、".join(protected[:10])
+        suffix = " 等" if len(protected) > 10 else ""
+        messages.error(
+            request,
+            f"以下元件已被申请单引用，未删除：{names}{suffix}。",
+        )
     return redirect("components:component_list")
 
 

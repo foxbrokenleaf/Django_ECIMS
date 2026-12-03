@@ -37,6 +37,12 @@
             <a href="{{ url('components:component_list') }}?category={{ category.pk }}" class="btn btn-light border">
                 <i class="bi bi-box-seam me-1"></i> 查看该品类元件
             </a>
+            {% if user.is_superuser %}
+            <a href="{{ url('components:category_bulk_create') }}?parent={{ category.pk }}"
+               class="btn btn-light border">
+                <i class="bi bi-plus-square me-1"></i> 批量新增子品类
+            </a>
+            {% endif %}
             <a href="{{ url('components:category_edit', category.pk) }}" class="btn btn-primary shadow-sm">
                 <i class="bi bi-pencil me-1"></i> 编辑
             </a>

@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 2 分钟，241 个用例）
+# 跑全部测试（约 50 秒，249 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -270,13 +270,14 @@ TEMPLATES = [
 | GET/POST | `/components/create/` | `components:component_create` | 登录 + **超级用户** |
 | GET/POST | `/components/import/` | `components:component_import` | 登录 + **超级用户** |
 | GET | `/components/import/template/` | `components:component_import_template` | 登录 + **超级用户** |
-| POST | `/components/bulk-delete/` | `components:component_bulk_delete` | 登录（批量软删除） |
+| POST | `/components/bulk-delete/` | `components:component_bulk_delete` | 登录（批量硬删除） |
 | GET | `/components/<int:pk>/` | `components:component_detail` | 登录 |
 | GET/POST | `/components/<int:pk>/edit/` | `components:component_edit` | 登录 |
-| GET/POST | `/components/<int:pk>/delete/` | `components:component_delete` | 登录（软删除：`is_active=False`） |
+| GET/POST | `/components/<int:pk>/delete/` | `components:component_delete` | 登录（硬删除，流水级联删除） |
 | POST | `/components/<int:pk>/stock/` | `components:component_stock` | 登录 |
 | GET | `/components/categories/` | `components:category_list` | 登录 |
 | GET/POST | `/components/categories/create/` | `components:category_create` | 登录 + **超级用户**（编码自动生成） |
+| GET/POST | `/components/categories/bulk-create/` | `components:category_bulk_create` | 登录 + **超级用户**（批量新增子品类） |
 | GET | `/components/categories/<int:pk>/` | `components:category_detail` | 登录 |
 | GET/POST | `/components/categories/<int:pk>/edit/` | `components:category_edit` | 登录 |
 | GET/POST | `/components/categories/<int:pk>/delete/` | `components:category_delete` | 登录（软删除：`is_active=False`） |
@@ -350,6 +351,7 @@ Authorization: Bearer <token>
 | POST | `/api/v1/users/superuser/` | 创建超级用户（超级用户） |
 | GET | `/api/v1/categories/` | 品类列表 |
 | POST | `/api/v1/categories/create/` | 新增品类 |
+| POST | `/api/v1/categories/bulk-create/` | 批量新增子品类 |
 | GET | `/api/v1/categories/<id>/` | 品类详情（子类 + 元件） |
 | PUT/PATCH/POST | `/api/v1/categories/<id>/edit/` | 编辑品类 |
 | POST/DELETE | `/api/v1/categories/<id>/delete/` | 停用品类 |
@@ -357,10 +359,10 @@ Authorization: Bearer <token>
 | POST | `/api/v1/components/create/` | 新增元件（含初始入库/附件） |
 | POST | `/api/v1/components/import/` | 批量导入元件（xlsx/csv） |
 | GET | `/api/v1/components/import/template/` | 下载导入模板 |
-| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量停用元件 |
+| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量删除元件 |
 | GET | `/api/v1/components/<id>/` | 元件详情 + 最近流水 |
 | PUT/PATCH/POST | `/api/v1/components/<id>/edit/` | 编辑元件 |
-| POST/DELETE | `/api/v1/components/<id>/delete/` | 停用元件 |
+| POST/DELETE | `/api/v1/components/<id>/delete/` | 删除元件 |
 | GET | `/api/v1/components/uid/<uuid>/` | 按 UUID 查询（扫码） |
 | GET | `/api/v1/components/<id>/stock-records/` | 库存流水分页 |
 | POST | `/api/v1/components/<id>/stock/` | 登记出入库/盘点 |
@@ -559,7 +561,9 @@ Authorization: Bearer <token>
 - 单次最多 `MAX_LABELS = 500` 张，每元件最多 `MAX_COPIES = 100` 份；
 - 二维码内容选 `uid` 时，扫码打开 `/labels/scan/<uuid>/` 定位元件；
 - 纸张间隔 `gap_mm > 0` 时会走 dtpweb 的 JSON 模式（`gapLength`）；
-- 打印助手未启动、打印机离线等异常都会转成页面提示，不会 500。
+- 打印助手未启动、打印机离线等异常都会转成页面提示，不会 500；
+- dtpweb SDK 内部的调试 `print` 已在 `labels/services.py` 中屏蔽，
+  避免刷屏服务端日志。
 
 `settings.py` 中的打印相关配置：
 
@@ -569,12 +573,16 @@ Authorization: Bearer <token>
 | `DTPWEB_DEFAULT_PRINTER` | 默认打印机名称（与 Windows 设备名一致）；留空取第一台 |
 | `DTPWEB_DRY_RUN` | 演示模式：`True` 时不调用真实打印助手，只记录结果，适合无打印机开发 |
 
-### 6.4 软删除
+### 6.4 删除策略
 
-`Category`、`Component` 的「删除」都是停用（`is_active=False`）：
-- 列表中过滤 `is_active=True`；
-- 历史流水、申请、打印记录全部保留；
-- `Component.category` 是 `PROTECT`，有元件的品类无法物理删除。
+`Category` 的「删除」是停用（`is_active=False`）；`Component` 的「删除」是
+**直接从数据库移除**：
+
+- 元件删除后，其 `StockRecord` 流水会级联删除，标签打印记录保留快照
+  （`component` 置空）；
+- 若元件已被入库/使用/报损申请引用（`BaseApply.component` 为 `PROTECT`），
+  删除会被阻止，页面/API 会提示先处理申请单；
+- 品类仍是停用，保留其下元件与历史数据。
 
 ### 6.5 审计与统计
 
@@ -1345,7 +1353,7 @@ if template.show_mpn and component.mpn:
 - 报损单的 `related_outbound` 逻辑同时存在于 `models.py`、`forms.py`、
   `views.py` 三处，改动时一起看。
 
-### 9.10 批量导入 / 批量停用元件
+### 9.10 批量导入 / 批量删除元件
 
 **批量导入**：
 
@@ -1364,14 +1372,15 @@ if template.show_mpn and component.mpn:
 `build_import_template()` 的示例/列宽/说明、`ComponentForm.Meta.fields`
 以及导入测试。
 
-**批量停用**：
+**批量删除**：
 
-- 网页：元件列表勾选后「批量停用所选」，POST 到
+- 网页：元件列表勾选后「批量删除所选」，POST 到
   `/components/bulk-delete/`；
 - API：`POST /api/v1/components/bulk-delete/`，body 为
   `{"ids": [1, 2]}`；
-- 与单个停用一样是软删除（`is_active=False`），不物理删除，
-  历史流水和申请单保留。
+- **直接从数据库删除**，`StockRecord` 流水级联删除；
+- 被申请单引用的元件会被跳过（`ProtectedError`），页面会列出未删除的型号；
+- 单个删除同样走硬删除，若被申请单引用会提示先处理申请。
 
 ### 9.11 品类编码规则
 
@@ -1393,6 +1402,17 @@ def generate_category_code():
 `generate_category_code()` 后新增迁移；历史数据可用
 `RunPython` 批量重写，参考
 `components/migrations/0004_alter_category_options_alter_category_code.py`。
+
+### 9.12 批量新增子品类
+
+- 网页：`/components/categories/bulk-create/`（超级用户），
+  可从品类列表或品类详情页的「批量新增子品类」进入；
+- 页面选择上级品类（可不选，创建顶级品类），textarea 每行一个名称；
+- 品类详情页进入时自动带上 `?parent=<id>`；
+- 同名子品类会跳过，单次最多 200 个；
+- 业务逻辑：`components/services.py::bulk_create_categories()`；
+- API：`POST /api/v1/categories/bulk-create/`，body
+  `{"parent": 1, "names": ["0603", "0805"]}`。
 
 ---
 
@@ -1416,13 +1436,13 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**241 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**249 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `components/tests.py` | Jinja2 助手、品类/元件页面、筛选、增改停用、库存登记、UID 行为 |
+| `components/tests.py` | Jinja2 助手、品类/元件页面、筛选、增改删、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出、扫码 |
 | `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签打印/导出、出入库接口 |
@@ -1519,13 +1539,15 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
     `unique` 约束；并发写入仍可能抛 `IntegrityError`，需要时在视图捕获。
 11. **外键用字符串**：跨应用引用写成 `"components.Component"`，避免循环导入；
     `components` 不要反向 import `labels` / `requisitions`。
-12. **软删除**：列表查询记得 `filter(is_active=True)`；新页面如果不想要
-    停用数据，也要加这个条件。
+12. **删除策略**：`Category` 是停用（`is_active=False`），`Component` 是
+    物理删除；列表/筛选仍要按 `is_active=True` 处理品类，元件删除后流水级联删除。
 13. **Excel 列顺序**：`exports.py` 中列定义与行数据必须一一对应。
 14. **打印依赖**：没有 dtpweb / 打印机时，标签页面会给出提示而不是崩溃；
     本地调试可设 `DTPWEB_DRY_RUN = True`。
 15. **DEBUG 下的模板变量**：Jinja2 使用 `DebugUndefined`，拼错的变量不会抛错，
     而是显示占位符或空值；改模板后务必打开页面确认。
+16. **`STATIC_URL` 必须以 `/` 开头**：当前为 `"/static/"`；如果写成
+    `"static/"`，`/admin/` 的 CSS/JS 会被解析成相对路径而 404，后台显示错乱。
 
 ---
 
@@ -1559,8 +1581,9 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - Token 登录 / 退出 / 当前用户 / 个人中心概览；
 - 用户列表、创建普通用户/超级用户（超级用户）；
 - 品类 CRUD（列表、详情、新增、编辑、停用，编码自动生成）；
-- 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、停用、初始入库）；
-- 批量导入元件（xlsx/csv、逐行报错）与批量停用；
+- 批量在指定品类下新增子品类；
+- 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、删除、初始入库）；
+- 批量导入元件（xlsx/csv、逐行报错）与批量删除；
 - 库存流水与出入库/盘点登记；
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；
 - 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
@@ -1594,7 +1617,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `api/serializers.py` | 元件/品类/流水/申请/标签/用户的 JSON 结构 |
 | `api/urls.py` | `/api/v1/` 路由 |
 | `api/admin.py` | 令牌后台（只读，删除即吊销） |
-| `api/tests.py` | 82 个接口测试 |
+| `api/tests.py` | 86 个接口测试 |
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
 | `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
 | `requisitions/services.py` | 申请提交与审批服务（网页与 API 共用） |

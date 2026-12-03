@@ -12,9 +12,14 @@
         <p class="text-muted small mb-0">管理电子元件的分类层级，支持多级嵌套</p>
     </div>
     {% if user.is_superuser %}
-    <a href="{{ url('components:category_create') }}" class="btn btn-primary shadow-sm">
-        <i class="bi bi-plus-lg me-1"></i> 新增品类
-    </a>
+    <div class="d-flex gap-2">
+        <a href="{{ url('components:category_bulk_create') }}" class="btn btn-light border">
+            <i class="bi bi-plus-square me-1"></i> 批量新增子品类
+        </a>
+        <a href="{{ url('components:category_create') }}" class="btn btn-primary shadow-sm">
+            <i class="bi bi-plus-lg me-1"></i> 新增品类
+        </a>
+    </div>
     {% endif %}
 </div>
 

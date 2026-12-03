@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.conf import settings
 from django.http import QueryDict
+from django.templatetags.static import static
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from openpyxl import Workbook
@@ -68,6 +70,14 @@ def render_template(source, **context):
 def count_action(html, title):
     """统计带指定 title 的操作按钮数，用于断言列表渲染出的行数。"""
     return html.count(f'title="{title}"')
+
+
+class StaticSettingsTests(SimpleTestCase):
+    """后台静态资源路径必须是绝对路径，否则 /admin/ 的 CSS/JS 会 404。"""
+
+    def test_static_url_is_absolute(self):
+        self.assertTrue(settings.STATIC_URL.startswith("/"))
+        self.assertTrue(static("admin/css/base.css").startswith("/static/"))
 
 
 class QuerystringFunctionTests(SimpleTestCase):
@@ -397,6 +407,46 @@ class CategoryFormViewTests(TestCase):
         second = Category.objects.create(name="自动编码 B")
         self.assertNotEqual(first.code, second.code)
 
+    def test_bulk_create_children(self):
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("components:category_bulk_create"),
+            {"parent": self.category.pk, "names": "0603\n0805\n1206"},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        children = Category.objects.filter(parent=self.category).order_by("name")
+        self.assertEqual(children.count(), 3)
+        for child in children:
+            self.assertTrue(child.code.startswith("CAT-"))
+
+    def test_bulk_create_skips_existing_children(self):
+        Category.objects.create(name="0603", parent=self.category)
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("components:category_bulk_create"),
+            {"parent": self.category.pk, "names": "0603\n0805"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            Category.objects.filter(parent=self.category).count(), 2,
+        )
+        self.assertContains(response, "已跳过")
+
+    def test_bulk_create_requires_superuser(self):
+        self.client.force_login(self.user)
+        self.assertEqual(
+            self.client.get(reverse("components:category_bulk_create")).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("components:category_bulk_create"),
+                {"parent": self.category.pk, "names": "0603"},
+            ).status_code,
+            403,
+        )
+
     def test_normal_user_cannot_open_create_page(self):
         response = self.client.get(reverse("components:category_create"))
         self.assertEqual(response.status_code, 403)
@@ -442,7 +492,7 @@ class CategoryFormViewTests(TestCase):
 
 
 class ComponentViewTests(TestCase):
-    """元件管理：列表筛选、增改停用、出入库登记。"""
+    """元件管理：列表筛选、增改删、出入库登记。"""
 
     @classmethod
     def setUpTestData(cls):
@@ -584,7 +634,7 @@ class ComponentViewTests(TestCase):
         self.assertContains(response, "page=1")
 
 
-    # ---- 新增 / 编辑 / 停用 ----
+    # ---- 新增 / 编辑 / 删除 ----
 
     def test_create_component_with_initial_stock(self):
         self.client.force_login(self.superuser)
@@ -657,13 +707,12 @@ class ComponentViewTests(TestCase):
         self.assertNotContains(response, 'name="initial_stock"')
         self.assertContains(response, "当前库存")
 
-    def test_delete_is_soft_and_hides_from_list(self):
+    def test_delete_removes_from_database(self):
         response = self.client.post(
             reverse("components:component_delete", args=[self.resistor.pk])
         )
         self.assertRedirects(response, reverse("components:component_list"))
-        self.resistor.refresh_from_db()
-        self.assertFalse(self.resistor.is_active)
+        self.assertFalse(Component.objects.filter(pk=self.resistor.pk).exists())
         self.assertNotContains(
             self.client.get(reverse("components:component_list")), "贴片电阻 10kΩ"
         )
@@ -790,7 +839,7 @@ class ComponentViewTests(TestCase):
             reverse("components:component_delete", args=[self.resistor.pk])
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "确认停用")
+        self.assertContains(response, "确认删除")
 
     def test_detail_page_lists_records(self):
         StockRecord.objects.create(
@@ -877,7 +926,7 @@ class ComponentImportViewTests(TestCase):
 
 
 class ComponentBulkDeleteViewTests(TestCase):
-    """列表页批量停用（软删除）。"""
+    """列表页批量删除（直接从数据库移除）。"""
 
     @classmethod
     def setUpTestData(cls):
@@ -902,21 +951,16 @@ class ComponentBulkDeleteViewTests(TestCase):
         )
         self.assertRedirects(response, reverse("components:component_list"))
 
-        self.first.refresh_from_db()
-        self.second.refresh_from_db()
-        self.assertFalse(self.first.is_active)
-        self.assertFalse(self.second.is_active)
-        self.assertTrue(Component.objects.filter(pk=self.first.pk).exists())
+        self.assertFalse(Component.objects.filter(pk=self.first.pk).exists())
+        self.assertFalse(Component.objects.filter(pk=self.second.pk).exists())
 
     def test_bulk_delete_single(self):
         self.client.post(
             reverse("components:component_bulk_delete"),
             {"component_ids": [self.first.pk]},
         )
-        self.first.refresh_from_db()
-        self.second.refresh_from_db()
-        self.assertFalse(self.first.is_active)
-        self.assertTrue(self.second.is_active)
+        self.assertFalse(Component.objects.filter(pk=self.first.pk).exists())
+        self.assertTrue(Component.objects.filter(pk=self.second.pk).exists())
 
     def test_bulk_delete_requires_post(self):
         response = self.client.get(reverse("components:component_bulk_delete"))
@@ -927,6 +971,5 @@ class ComponentBulkDeleteViewTests(TestCase):
             reverse("components:component_bulk_delete"), {}
         )
         self.assertRedirects(response, reverse("components:component_list"))
-        self.first.refresh_from_db()
-        self.assertTrue(self.first.is_active)
+        self.assertTrue(Component.objects.filter(pk=self.first.pk).exists())
 

@@ -24,6 +24,11 @@ urlpatterns = [
         name="category_create",
     ),
     path(
+        "categories/bulk-create/",
+        component_views.category_bulk_create,
+        name="category_bulk_create",
+    ),
+    path(
         "categories/<int:pk>/",
         component_views.category_detail,
         name="category_detail",

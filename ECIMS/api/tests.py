@@ -449,7 +449,7 @@ class StockApiTests(ApiTestBase):
 
 
 class ComponentWriteApiTests(ApiTestBase):
-    """元件/品类的新增、编辑、停用接口。"""
+    """元件/品类的新增、编辑、删除接口。"""
 
     def setUp(self):
         self.super_token = self.obtain_token("api-root")
@@ -538,14 +538,24 @@ class ComponentWriteApiTests(ApiTestBase):
         self.component.refresh_from_db()
         self.assertEqual(response.json()["uid"], str(self.component.uid))
 
-    def test_delete_component_is_soft(self):
+    def test_delete_component_removes_from_database(self):
         response = self.json_request(
             "post", "api:component_delete", {},
             token=self.obtain_token(), args=[self.component.pk],
         )
         self.assertEqual(response.status_code, 200)
-        self.component.refresh_from_db()
-        self.assertFalse(self.component.is_active)
+        self.assertFalse(Component.objects.filter(pk=self.component.pk).exists())
+
+    def test_delete_component_protected_by_apply(self):
+        InboundApply.objects.create(
+            applicant=self.user, component=self.component, quantity=1,
+        )
+        response = self.json_request(
+            "post", "api:component_delete", {},
+            token=self.obtain_token(), args=[self.component.pk],
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["code"], "protected")
         self.assertTrue(Component.objects.filter(pk=self.component.pk).exists())
 
     def test_import_components(self):
@@ -590,10 +600,8 @@ class ComponentWriteApiTests(ApiTestBase):
             token=self.obtain_token(),
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["updated"], 1)
-        self.component.refresh_from_db()
-        self.assertFalse(self.component.is_active)
-        self.assertTrue(Component.objects.filter(pk=self.component.pk).exists())
+        self.assertEqual(response.json()["deleted"], 1)
+        self.assertFalse(Component.objects.filter(pk=self.component.pk).exists())
 
 
 class CategoryWriteApiTests(ApiTestBase):
@@ -650,6 +658,39 @@ class CategoryWriteApiTests(ApiTestBase):
         self.assertEqual(response.status_code, 200)
         self.category.refresh_from_db()
         self.assertEqual(self.category.code, original_code)
+
+    def test_bulk_create_subcategories(self):
+        response = self.json_request(
+            "post", "api:category_bulk_create",
+            {"parent": self.category.pk, "names": ["0603", "0805"]},
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["total"], 2)
+        self.assertEqual(len(payload["created"]), 2)
+        for item in payload["created"]:
+            self.assertEqual(item["parent_id"], self.category.pk)
+            self.assertTrue(item["code"].startswith("CAT-"))
+
+    def test_bulk_create_skips_existing(self):
+        Category.objects.create(name="0603", parent=self.category)
+        response = self.json_request(
+            "post", "api:category_bulk_create",
+            {"parent": self.category.pk, "names": ["0603", "0805"]},
+            token=self.super_token,
+        )
+        payload = response.json()
+        self.assertEqual(len(payload["created"]), 1)
+        self.assertEqual(payload["skipped"], ["0603"])
+
+    def test_bulk_create_requires_superuser(self):
+        response = self.json_request(
+            "post", "api:category_bulk_create",
+            {"parent": self.category.pk, "names": ["0603"]},
+            token=self.obtain_token(),
+        )
+        self.assertEqual(response.status_code, 403)
 
     def test_edit_category_rejects_cycle(self):
         child = Category.objects.create(

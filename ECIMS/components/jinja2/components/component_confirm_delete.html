@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}停用元件 · ECIMS{% endblock %}
+{% block title %}删除元件 · ECIMS{% endblock %}
 
 {% block content %}
 
@@ -7,11 +7,11 @@
     <div class="col-lg-6">
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 fw-semibold text-danger">
-                <i class="bi bi-exclamation-triangle me-2"></i>确认停用元件
+                <i class="bi bi-exclamation-triangle me-2"></i>确认删除元件
             </div>
             <div class="card-body">
                 <p class="mb-3">
-                    确定要停用元件
+                    确定要从数据库中删除元件
                     <strong>{{ component.name }}</strong>
                     <code class="text-primary">{{ component.model_number }}</code>
                     吗？
@@ -30,14 +30,14 @@
                         <span>历史流水</span><span>{{ component.stock_records.count() }} 条</span>
                     </div>
                 </div>
-                <p class="small text-muted mb-4">
-                    停用后该元件不再出现在列表中，出入库流水与历史数据会完整保留，
-                    可以在后台管理中重新启用。
+                <p class="small text-danger mb-4">
+                    删除后元件将从数据库移除，其出入库流水也会一并删除，且无法恢复。
+                    如果该元件已被申请单引用，系统会阻止删除并提示先处理申请单。
                 </p>
                 <form method="post" class="d-flex gap-2">
                     {{ csrf_input }}
                     <button type="submit" class="btn btn-danger">
-                        <i class="bi bi-slash-circle me-1"></i> 确认停用
+                        <i class="bi bi-trash3 me-1"></i> 确认删除
                     </button>
                     <a href="{{ url('components:component_detail', component.pk) }}" class="btn btn-light border">取消</a>
                 </form>
