@@ -74,6 +74,14 @@ def api_root(request):
             "label_history": "/api/v1/labels/history/",
             "label_export_components": "/api/v1/labels/export/components/",
             "label_export_history": "/api/v1/labels/history/export/",
+            "boms": "/api/v1/boms/",
+            "bom_import": "/api/v1/boms/import/",
+            "bom_import_xml_preview": "/api/v1/boms/import/xml/preview/",
+            "bom_import_xml": "/api/v1/boms/import/xml/",
+            "bom_import_template": "/api/v1/boms/import/template/",
+            "bom_detail": "/api/v1/boms/{id}/",
+            "ai_chat": "/api/v1/ai/chat/",
+            "ai_config": "/api/v1/ai/config/",
         },
     })
 

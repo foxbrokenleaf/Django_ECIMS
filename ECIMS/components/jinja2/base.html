@@ -150,6 +150,18 @@
                     </a>
                 </li>
                 <li class="nav-item">
+                    <a class="nav-link {{ nav_active('boms:bom') }}"
+                       href="{{ url('boms:bom_list') }}">
+                        <i class="bi bi-file-earmark-spreadsheet"></i> BOM 分析
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {{ nav_active('assistant:chat') }}"
+                       href="{{ url('assistant:chat') }}">
+                        <i class="bi bi-robot"></i> AI 库存助手
+                    </a>
+                </li>
+                <li class="nav-item">
                     <a class="nav-link {{ nav_active('accounts:dashboard', 'accounts:user_create', 'accounts:superuser_create') }}"
                        href="{{ url('accounts:dashboard') }}">
                         <i class="bi bi-people"></i> 用户中心

@@ -193,3 +193,26 @@ def label_print_record_payload(record):
         "operator": record.operator.username if record.operator_id else None,
         "created_at": _datetime(record.created_at),
     }
+
+
+def bom_summary_payload(bom, item_count=None):
+    return {
+        "id": bom.pk,
+        "name": bom.name,
+        "description": bom.description,
+        "source_name": bom.source_name,
+        "source_format": bom.source_format,
+        "item_count": item_count if item_count is not None else bom.items.count(),
+        "created_by": bom.created_by.username if bom.created_by_id else None,
+        "created_at": _datetime(bom.created_at),
+        "updated_at": _datetime(bom.updated_at),
+    }
+
+
+def bom_detail_payload(bom, analysis):
+    payload = bom_summary_payload(bom, analysis["summary"]["item_count"])
+    payload["mapping"] = bom.mapping
+    payload["summary"] = analysis["summary"]
+    payload["items"] = analysis["rows"]
+    payload["unmatched"] = analysis["unmatched"]
+    return payload

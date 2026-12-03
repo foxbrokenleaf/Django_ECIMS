@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}AI 接口设置 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('assistant:chat') }}" class="text-decoration-none">AI 库存助手</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">AI 接口设置</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-gear text-primary me-2"></i>我的 AI 接口
+        </h1>
+        <p class="text-muted small mb-0">
+            每个账户单独配置，互不影响；支持 OpenAI / DeepSeek / Ollama 等兼容接口
+        </p>
+    </div>
+    <a href="{{ url('assistant:chat') }}" class="btn btn-light border">
+        <i class="bi bi-arrow-left me-1"></i> 返回对话
+    </a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-sliders text-primary me-2"></i>接口配置
+            </div>
+            <form method="post" class="card-body">
+                {{ csrf_input }}
+                {% if form.non_field_errors() %}
+                <div class="alert alert-danger">
+                    {% for error in form.non_field_errors() %}<div>{{ error }}</div>{% endfor %}
+                </div>
+                {% endif %}
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="{{ form.api_base_url.id_for_label }}">
+                        {{ form.api_base_url.label }} <span class="text-danger">*</span>
+                    </label>
+                    {{ form.api_base_url }}
+                    <div class="form-text">
+                        例如 <code>https://api.deepseek.com/v1</code>、
+                        <code>https://api.openai.com/v1</code>、
+                        <code>http://127.0.0.1:11434/v1</code>（Ollama）。
+                    </div>
+                    {% for error in form.api_base_url.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="{{ form.api_key.id_for_label }}">
+                        {{ form.api_key.label }}
+                    </label>
+                    {{ form.api_key }}
+                    <div class="form-text">
+                        {% if has_key %}当前已保存密钥；{% endif %}{{ form.api_key.help_text }}
+                    </div>
+                    {% for error in form.api_key.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                    {% if has_key %}
+                    <div class="form-check mt-2">
+                        {{ form.clear_key }}
+                        <label class="form-check-label small" for="{{ form.clear_key.id_for_label }}">
+                            {{ form.clear_key.label }}
+                        </label>
+                    </div>
+                    {% endif %}
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="{{ form.model.id_for_label }}">
+                        {{ form.model.label }} <span class="text-danger">*</span>
+                    </label>
+                    {{ form.model }}
+                    <div class="form-text">如 <code>deepseek-chat</code>、<code>gpt-4o-mini</code>。</div>
+                    {% for error in form.model.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                </div>
+
+                <div class="row">
+                    <div class="col-md-4 mb-3">
+                        <label class="form-label small text-muted mb-1" for="{{ form.temperature.id_for_label }}">
+                            {{ form.temperature.label }}
+                        </label>
+                        {{ form.temperature }}
+                    </div>
+                    <div class="col-md-4 mb-3">
+                        <label class="form-label small text-muted mb-1" for="{{ form.max_tokens.id_for_label }}">
+                            {{ form.max_tokens.label }}
+                        </label>
+                        {{ form.max_tokens }}
+                    </div>
+                    <div class="col-md-4 mb-3">
+                        <label class="form-label small text-muted mb-1" for="{{ form.timeout.id_for_label }}">
+                            {{ form.timeout.label }}
+                        </label>
+                        {{ form.timeout }}
+                    </div>
+                </div>
+
+                <div class="form-check mb-4">
+                    {{ form.is_active }}
+                    <label class="form-check-label" for="{{ form.is_active.id_for_label }}">
+                        {{ form.is_active.label }}
+                    </label>
+                </div>
+
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-check-lg me-1"></i>保存配置
+                </button>
+                <a href="{{ url('assistant:chat') }}" class="btn btn-light border">取消</a>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-shield-lock text-primary me-2"></i>安全说明
+            </div>
+            <div class="card-body small text-muted">
+                <ul class="mb-0">
+                    <li>API Key 只保存在服务端数据库，不会在页面回显或通过 API 返回。</li>
+                    <li>每个账户只能修改自己的配置；后台管理员除外。</li>
+                    <li>请限制 <code>db.sqlite3</code> 的访问权限，避免泄露密钥。</li>
+                    <li>库存摘要与对话内容会发送到你配置的 AI 服务。</li>
+                    <li>修改配置后立即生效，无需重启服务。</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}

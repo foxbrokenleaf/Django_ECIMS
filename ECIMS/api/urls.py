@@ -2,7 +2,14 @@
 
 from django.urls import path
 
-from . import component_views, label_views, requisition_views, views
+from . import (
+    ai_views,
+    bom_views,
+    component_views,
+    label_views,
+    requisition_views,
+    views,
+)
 
 app_name = "api"
 
@@ -160,4 +167,27 @@ urlpatterns = [
         label_views.template_toggle,
         name="label_template_toggle",
     ),
+    # BOM
+    path("boms/", bom_views.bom_list, name="bom_list"),
+    path("boms/import/", bom_views.bom_import, name="bom_import"),
+    path(
+        "boms/import/xml/preview/",
+        bom_views.bom_import_xml_preview,
+        name="bom_import_xml_preview",
+    ),
+    path(
+        "boms/import/xml/",
+        bom_views.bom_import_xml,
+        name="bom_import_xml",
+    ),
+    path(
+        "boms/import/template/",
+        bom_views.bom_import_template,
+        name="bom_import_template",
+    ),
+    path("boms/<int:pk>/", bom_views.bom_detail, name="bom_detail"),
+    path("boms/<int:pk>/delete/", bom_views.bom_delete, name="bom_delete"),
+    # AI
+    path("ai/chat/", ai_views.ai_chat, name="ai_chat"),
+    path("ai/config/", ai_views.ai_config, name="ai_config"),
 ]

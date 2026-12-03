@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}配置 XML BOM 映射 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('boms:bom_list') }}" class="text-decoration-none">BOM 分析</a>
+        </li>
+        <li class="breadcrumb-item">
+            <a href="{{ url('boms:bom_import') }}" class="text-decoration-none">导入 BOM</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">配置 XML 映射</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-diagram-2 text-primary me-2"></i>配置 XML 字段映射
+        </h1>
+        <p class="text-muted small mb-0">
+            文件：{{ source_name }} · 把系统字段映射到 XML 中的节点或属性路径
+        </p>
+    </div>
+    <a href="{{ url('boms:bom_import') }}" class="btn btn-light border">
+        <i class="bi bi-arrow-left me-1"></i> 重新上传
+    </a>
+</div>
+
+<form method="post" action="{{ url('boms:bom_import_xml') }}">
+    {{ csrf_input }}
+
+    <div class="row g-3">
+        <div class="col-lg-7">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white py-3 fw-semibold">
+                    <i class="bi bi-sliders text-primary me-2"></i>字段映射
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label small text-muted mb-1" for="rowTag">
+                            行节点 <span class="text-danger">*</span>
+                        </label>
+                        <input type="text" name="row_tag" id="rowTag" class="form-control"
+                               list="rowTags" value="{{ row_tag }}" required>
+                        <datalist id="rowTags">
+                            {% for candidate in info.row_candidates %}
+                            <option value="{{ candidate.tag }}">
+                                {{ candidate.tag }}（{{ candidate.count }} 个）
+                            </option>
+                            {% endfor %}
+                        </datalist>
+                        <div class="form-text">
+                            每个元件所对应的 XML 节点名，如 <code>元件</code>、<code>Component</code>。
+                        </div>
+                    </div>
+
+                    <datalist id="fieldPaths">
+                        {% for path in info.field_paths %}
+                        <option value="{{ path }}"></option>
+                        {% endfor %}
+                    </datalist>
+
+                    {% for field in info.mapping_fields %}
+                    <div class="row mb-2 align-items-center">
+                        <label class="col-md-4 col-form-label small text-muted"
+                               for="map_{{ field.key }}">{{ field.label }}</label>
+                        <div class="col-md-8">
+                            <input type="text" name="map_{{ field.key }}"
+                                   id="map_{{ field.key }}" class="form-control form-control-sm"
+                                   list="fieldPaths"
+                                   value="{{ mapping.get(field.key, '') }}"
+                                   placeholder="XML 路径，如 型号 或 spec/model 或 @name">
+                        </div>
+                    </div>
+                    {% endfor %}
+
+                    <div class="alert alert-light border small mb-0 mt-3">
+                        必填：<strong>型号/料号</strong>、<strong>数量</strong>。
+                        路径可以是子节点名、<code>子节点/孙节点</code>，或用
+                        <code>@属性名</code> 读取属性。
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex gap-2 mt-3">
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-check2-circle me-1"></i>按此映射导入
+                </button>
+                <a href="{{ url('boms:bom_import') }}" class="btn btn-light border">取消</a>
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white py-3 fw-semibold">
+                    <i class="bi bi-info-circle text-primary me-2"></i>XML 结构
+                </div>
+                <div class="card-body small">
+                    <p class="text-muted mb-2">检测到的行节点：</p>
+                    <div class="table-responsive mb-3">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead>
+                                <tr class="table-light">
+                                    <th>节点</th>
+                                    <th class="text-end">数量</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for candidate in info.row_candidates %}
+                                <tr>
+                                    <td><code>{{ candidate.tag }}</code></td>
+                                    <td class="text-end">{{ candidate.count }}</td>
+                                </tr>
+                                {% else %}
+                                <tr><td colspan="2" class="text-muted">未检测到可用节点</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="text-muted mb-1">可用字段路径（示例）：</p>
+                    <div class="d-flex flex-wrap gap-1">
+                        {% for path in info.field_paths[:20] %}
+                        <code class="bg-light border rounded px-1">{{ path }}</code>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm mt-3">
+                <div class="card-header bg-white py-3 fw-semibold">
+                    <i class="bi bi-lightbulb text-primary me-2"></i>立创 BOM 示例
+                </div>
+                <div class="card-body small text-muted">
+                    <p class="mb-1">如果 XML 类似：</p>
+                    <pre class="bg-light border rounded p-2 small mb-2">&lt;元件&gt;
+  &lt;元件名称&gt;贴片电阻&lt;/元件名称&gt;
+  &lt;型号&gt;RC0603-10K&lt;/型号&gt;
+  &lt;数量&gt;10&lt;/数量&gt;
+&lt;/元件&gt;</pre>
+                    <p class="mb-0">
+                        行节点填 <code>元件</code>，元件名称填
+                        <code>元件名称</code>，型号填 <code>型号</code>，数量填
+                        <code>数量</code>。
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+</form>
+
+{% endblock %}

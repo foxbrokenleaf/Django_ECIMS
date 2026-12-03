@@ -4,6 +4,7 @@ import io
 import json
 import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -12,6 +13,9 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook
 
+from assistant.services import AIConfigError
+from boms.importers import BOM_HEADERS
+from boms.models import Bom
 from components.importers import IMPORT_HEADERS
 from components.models import Category, Component, StockRecord
 from labels.models import LabelPrintRecord, LabelTemplate
@@ -20,6 +24,29 @@ from requisitions.models import ApplyStatus, InboundApply, OutboundApply
 from .models import ApiToken
 
 User = get_user_model()
+
+
+def build_bom_file(rows, filename="bom.xlsx"):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(BOM_HEADERS)
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return SimpleUploadedFile(
+        filename,
+        buffer.getvalue(),
+        content_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+    )
+
+
+def build_xml_file(content, filename="lcsc-bom.xml"):
+    return SimpleUploadedFile(
+        filename, content.encode("utf-8"), content_type="application/xml",
+    )
 
 
 def build_import_file(rows, filename="components.xlsx"):
@@ -1122,3 +1149,199 @@ class LabelApiTests(ApiTestBase):
     def test_export_requires_auth(self):
         response = self.client.get(reverse("api:label_export_components"))
         self.assertEqual(response.status_code, 401)
+
+
+class BomApiTests(ApiTestBase):
+    def setUp(self):
+        self.token = self.obtain_token()
+
+    def import_bom(self):
+        upload = build_bom_file([
+            ["贴片电阻", "RC0603-10K", "Yageo", 60, "R1", ""],
+        ])
+        return self.client.post(
+            reverse("api:bom_import"),
+            {"name": "API BOM", "file": upload},
+            headers=self.auth_headers(self.token),
+        )
+
+    def test_import_bom(self):
+        response = self.import_bom()
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+
+        self.assertEqual(payload["result"]["matched"], 1)
+        self.assertEqual(payload["bom"]["name"], "API BOM")
+        self.assertEqual(payload["bom"]["summary"]["shortage_components"], 1)
+        self.assertEqual(payload["bom"]["items"][0]["shortage"], 10)
+        self.assertEqual(payload["bom"]["items"][0]["suggested_purchase"], 30)
+
+        bom = Bom.objects.get(name="API BOM")
+        self.assertEqual(bom.items.get().component, self.component)
+
+    def test_list_and_detail(self):
+        bom_id = self.import_bom().json()["bom"]["id"]
+
+        response = self.client.get(
+            reverse("api:bom_list"), headers=self.auth_headers(self.token),
+        )
+        self.assertEqual(response.json()["count"], 1)
+
+        response = self.client.get(
+            reverse("api:bom_detail", args=[bom_id]),
+            headers=self.auth_headers(self.token),
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["summary"]["component_count"], 1)
+
+    def test_import_template(self):
+        response = self.client.get(
+            reverse("api:bom_import_template"),
+            headers=self.auth_headers(self.token),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("spreadsheetml", response["Content-Type"])
+
+    def test_delete_bom(self):
+        bom_id = self.import_bom().json()["bom"]["id"]
+        response = self.client.post(
+            reverse("api:bom_delete", args=[bom_id]),
+            headers=self.auth_headers(self.token),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Bom.objects.filter(pk=bom_id).exists())
+
+    def test_xml_preview_and_import(self):
+        xml = """<Bom><元件>
+          <元件名称>贴片电阻</元件名称>
+          <型号>RC0603-10K</型号>
+          <制造商>Yageo</制造商>
+          <数量>10</数量>
+          <位号>R1</位号>
+        </元件></Bom>"""
+        preview = self.client.post(
+            reverse("api:bom_import_xml_preview"),
+            {"file": build_xml_file(xml)},
+            headers=self.auth_headers(self.token),
+        )
+        info = preview.json()
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(info["suggested_row_tag"], "元件")
+        self.assertEqual(info["suggested_mapping"]["model_number"], "型号")
+
+        response = self.client.post(
+            reverse("api:bom_import_xml"),
+            {
+                "name": "XML API BOM",
+                "row_tag": info["suggested_row_tag"],
+                "mapping": json.dumps(info["suggested_mapping"]),
+                "file": build_xml_file(xml),
+            },
+            headers=self.auth_headers(self.token),
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(payload["bom"]["source_format"], "xml")
+        self.assertEqual(payload["bom"]["items"][0]["required_quantity"], 10)
+
+
+class AiApiTests(ApiTestBase):
+    def setUp(self):
+        self.token = self.obtain_token()
+
+    def test_ai_chat_success(self):
+        with patch("api.ai_views.chat", return_value={
+            "answer": "建议补货 10 个", "model": "test-model", "usage": None,
+        }):
+            response = self.client.post(
+                reverse("api:ai_chat"),
+                data=json.dumps({"message": "分析低库存"}),
+                content_type="application/json",
+                headers=self.auth_headers(self.token),
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["answer"], "建议补货 10 个")
+
+    def test_ai_chat_requires_message(self):
+        response = self.client.post(
+            reverse("api:ai_chat"),
+            data=json.dumps({}),
+            content_type="application/json",
+            headers=self.auth_headers(self.token),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "no_message")
+
+    def test_ai_chat_not_configured(self):
+        with patch(
+            "api.ai_views.chat",
+            side_effect=AIConfigError("未配置 AI API。"),
+        ):
+            response = self.client.post(
+                reverse("api:ai_chat"),
+                data=json.dumps({"message": "分析"}),
+                content_type="application/json",
+                headers=self.auth_headers(self.token),
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["code"], "ai_not_configured")
+
+    def test_ai_chat_requires_auth(self):
+        response = self.client.post(
+            reverse("api:ai_chat"),
+            data=json.dumps({"message": "分析"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_ai_config_get_default(self):
+        response = self.client.get(
+            reverse("api:ai_config"),
+            headers=self.auth_headers(self.token),
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(payload["configured"])
+        self.assertFalse(payload["has_key"])
+
+    def test_ai_config_update_and_mask_key(self):
+        response = self.client.post(
+            reverse("api:ai_config"),
+            data=json.dumps({
+                "api_base_url": "https://api.example.test/v1",
+                "api_key": "secret-key",
+                "model": "user-model",
+            }),
+            content_type="application/json",
+            headers=self.auth_headers(self.token),
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(payload["configured"])
+        self.assertTrue(payload["has_key"])
+        self.assertNotIn("api_key", payload)
+
+        config = self.user.ai_config
+        self.assertEqual(config.api_key, "secret-key")
+        self.assertEqual(config.model, "user-model")
+
+    def test_ai_config_clear_key(self):
+        self.client.post(
+            reverse("api:ai_config"),
+            data=json.dumps({
+                "api_base_url": "https://api.example.test/v1",
+                "api_key": "secret-key",
+                "model": "user-model",
+            }),
+            content_type="application/json",
+            headers=self.auth_headers(self.token),
+        )
+        response = self.client.post(
+            reverse("api:ai_config"),
+            data=json.dumps({"clear_key": True}),
+            content_type="application/json",
+            headers=self.auth_headers(self.token),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["has_key"])

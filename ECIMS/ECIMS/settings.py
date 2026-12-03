@@ -40,6 +40,8 @@ INSTALLED_APPS = [
     "components.apps.ComponentsConfig",
     "requisitions.apps.RequisitionsConfig",
     "labels.apps.LabelsConfig",
+    "boms.apps.BomsConfig",
+    "assistant.apps.AssistantConfig",
     "api.apps.ApiConfig",
     "django.contrib.admin",
     "django.contrib.auth",

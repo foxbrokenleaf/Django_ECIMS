@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}AI 库存助手 · ECIMS{% endblock %}
+
+{% block content %}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-robot text-primary me-2"></i>AI 库存助手
+        </h1>
+        <p class="text-muted small mb-0">
+            基于当前库存与最近 BOM 缺口，分析缺货风险并生成补货建议
+        </p>
+    </div>
+    {% if history %}
+    <form method="post">
+        {{ csrf_input }}
+        <input type="hidden" name="action" value="clear">
+        <button type="submit" class="btn btn-light border">
+            <i class="bi bi-eraser me-1"></i>清空对话
+        </button>
+    </form>
+    {% endif %}
+</div>
+
+{% if not configured %}
+<div class="alert alert-warning">
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    你还没有配置 AI 接口。
+    <a href="{{ url('assistant:settings') }}" class="alert-link">去配置我的 AI 接口</a>
+    （接口地址、API Key、模型均由每个账户单独保存）。
+</div>
+{% else %}
+<div class="alert alert-light border small">
+    <i class="bi bi-info-circle me-1"></i>
+    模型：<code>{{ model }}</code>
+    {% if api_base_url %}· 接口：<code>{{ api_base_url }}</code>{% endif %}
+    · <a href="{{ url('assistant:settings') }}" class="text-decoration-none">修改我的 AI 配置</a>
+    · 对话内容与库存摘要会发送到该 AI 服务，请注意数据合规。
+</div>
+{% endif %}
+
+<div class="card border-0 shadow-sm">
+    <div class="card-body" id="chatBox" style="max-height: 58vh; overflow-y: auto;">
+        {% if history %}
+            {% for message in history %}
+            <div class="d-flex mb-3 {% if message.role == 'user' %}justify-content-end{% endif %}">
+                <div class="p-3 rounded-3 {% if message.role == 'user' %}bg-primary text-white{% else %}bg-light border{% endif %}"
+                     style="max-width: 85%; white-space: normal;">
+                    <div class="small fw-semibold mb-1 opacity-75">
+                        {% if message.role == 'user' %}我{% else %}AI 助手{% endif %}
+                    </div>
+                    <div class="small">{{ message.content|linebreaksbr }}</div>
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="text-center text-muted py-5">
+                <i class="bi bi-chat-square-text display-5 d-block mb-3 opacity-50"></i>
+                <p class="mb-1">可以直接问：</p>
+                <div class="d-flex flex-wrap justify-content-center gap-2 mt-2">
+                    <button type="button" class="btn btn-sm btn-light border quick-prompt"
+                            data-prompt="分析当前库存的缺货风险，按优先级列出需要补货的元件和建议补货量。">
+                        分析缺货风险
+                    </button>
+                    <button type="button" class="btn btn-sm btn-light border quick-prompt"
+                            data-prompt="结合最近 BOM 缺口，给出本周的采购补货清单。">
+                        生成补货清单
+                    </button>
+                    <button type="button" class="btn btn-sm btn-light border quick-prompt"
+                            data-prompt="有哪些元件库存低于安全库存但金额较高，需要优先处理？">
+                        高价值风险
+                    </button>
+                </div>
+            </div>
+        {% endif %}
+    </div>
+    <div class="card-footer bg-white border-top">
+        <form method="post">
+            {{ csrf_input }}
+            <div class="d-flex gap-2 align-items-end">
+                <textarea name="message" id="aiMessage" rows="2" class="form-control"
+                          placeholder="例如：分析当前低库存元件，给出补货建议"
+                          {% if not configured %}disabled{% endif %}></textarea>
+                <button type="submit" class="btn btn-primary" {% if not configured %}disabled{% endif %}>
+                    <i class="bi bi-send me-1"></i>发送
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    const box = document.getElementById("chatBox");
+    const input = document.getElementById("aiMessage");
+    if (box) box.scrollTop = box.scrollHeight;
+
+    document.querySelectorAll(".quick-prompt").forEach(function (button) {
+        button.addEventListener("click", function () {
+            if (!input) return;
+            input.value = button.dataset.prompt || "";
+            input.focus();
+        });
+    });
+})();
+</script>
+{% endblock %}

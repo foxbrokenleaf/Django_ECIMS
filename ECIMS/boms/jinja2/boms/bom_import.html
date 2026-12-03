@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}导入 BOM · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('boms:bom_list') }}" class="text-decoration-none">BOM 分析</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">导入 BOM</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-upload text-primary me-2"></i>导入 BOM
+        </h1>
+        <p class="text-muted small mb-0">
+            支持 .xlsx / .csv / .xml，单次最多 {{ max_rows }} 行；XML 会在下一步配置字段映射。
+        </p>
+    </div>
+    <a href="{{ url('boms:bom_import_template') }}" class="btn btn-light border">
+        <i class="bi bi-download me-1"></i>下载模板
+    </a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-file-earmark-arrow-up text-primary me-2"></i>选择 BOM 文件
+            </div>
+            <form method="post" enctype="multipart/form-data" class="card-body">
+                {{ csrf_input }}
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="bomName">BOM 名称</label>
+                    <input type="text" name="name" id="bomName" class="form-control"
+                           placeholder="留空则使用文件名">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="bomFile">
+                        BOM 文件 <span class="text-danger">*</span>
+                    </label>
+                    <input type="file" name="file" id="bomFile" class="form-control"
+                           accept=".xlsx,.csv,.xml" required>
+                    <div class="form-text">
+                        必填列：型号/料号、数量；可选：元件名称、制造商、位号、备注、UID。
+                        XML 文件会上传后进入字段映射页面。
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="bomDescription">说明</label>
+                    <textarea name="description" id="bomDescription" rows="2"
+                              class="form-control" placeholder="如：某产品试产 BOM"></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-upload me-1"></i>开始导入
+                </button>
+                <a href="{{ url('boms:bom_list') }}" class="btn btn-light border">返回列表</a>
+            </form>
+        </div>
+
+        {% if result %}
+        <div class="card border-0 shadow-sm mt-3">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-clipboard-check text-primary me-2"></i>导入结果
+            </div>
+            <div class="card-body">
+                <div class="d-flex flex-wrap gap-4 small">
+                    <span>总行数 <strong class="text-dark">{{ result.total }}</strong></span>
+                    <span>有效 <strong class="text-success">{{ result.valid }}</strong></span>
+                    <span>匹配 <strong class="text-success">{{ result.matched }}</strong></span>
+                    <span>未匹配 <strong class="text-danger">{{ result.unmatched }}</strong></span>
+                </div>
+                {% if bom %}
+                <a href="{{ url('boms:bom_detail', bom.pk) }}" class="btn btn-sm btn-primary mt-3">
+                    查看缺口分析
+                </a>
+                {% endif %}
+
+                {% if result.errors %}
+                <div class="table-responsive mt-3">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr class="table-light">
+                                <th style="width: 70px;">行号</th>
+                                <th style="width: 200px;">型号/料号</th>
+                                <th>提示</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for error in result.errors %}
+                            <tr>
+                                <td class="small text-muted">{{ error.row }}</td>
+                                <td class="small"><code>{{ error.model|default("—", true) }}</code></td>
+                                <td class="small text-danger">{{ error.message }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if result.errors_truncated %}
+                <div class="form-text text-danger mt-2">仅显示前 {{ result.errors|length }} 条提示。</div>
+                {% endif %}
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-info-circle text-primary me-2"></i>匹配规则
+            </div>
+            <div class="card-body small text-muted">
+                <ol class="mb-0 ps-3">
+                    <li>优先按 <code>UID</code> 精确匹配；</li>
+                    <li>其次按 <code>型号/料号 + 制造商</code> 匹配；</li>
+                    <li>没有制造商时，型号在库内唯一才自动匹配；</li>
+                    <li>匹配不到的行仍会保存，详情页会单独列出；</li>
+                    <li>数量必须是大于 0 的整数。</li>
+                </ol>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}

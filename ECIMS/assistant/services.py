@@ -1,0 +1,222 @@
+"""AI 库存助手：组装库存上下文并调用 OpenAI 兼容的 Chat Completions API。"""
+
+import json
+import logging
+import urllib.error
+import urllib.request
+
+from django.db.models import F
+from django.utils import timezone
+
+from components.models import Component
+
+from .models import AIUserConfig
+
+logger = logging.getLogger(__name__)
+
+MAX_MESSAGE_LENGTH = 4000
+MAX_HISTORY_MESSAGES = 20
+LOW_STOCK_LIMIT = 50
+BOM_LIMIT = 3
+BOM_ROW_LIMIT = 20
+
+SYSTEM_PROMPT = """你是 ECIMS 电子元件库存管理系统中的库存分析助手。
+
+你的任务：
+1. 基于下面提供的库存数据，分析缺货风险和积压风险；
+2. 优先列出风险最高的元件，并给出具体、可执行的补货建议；
+3. 建议补货量可参考：BOM 需求 + 安全库存 - 当前库存，至少补到安全库存；
+4. 结合供应商、存放位置、参考单价给出采购/替代建议；
+5. 数据不足或没有对应元件时，明确说明「当前数据中没有」，不要编造型号、库存或供应商。
+
+输出要求：
+- 使用简体中文；
+- 先给结论，再列明细；
+- 补货建议尽量用表格或列表，包含型号、当前库存、安全库存、建议补货量。
+"""
+
+
+class AIConfigError(Exception):
+    """未配置 AI API。"""
+
+
+class AIRequestError(Exception):
+    """调用 AI API 失败。"""
+
+
+def get_user_config(user):
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    return AIUserConfig.objects.filter(user=user, is_active=True).first()
+
+
+def is_ai_configured(user):
+    config = get_user_config(user)
+    return bool(config and config.is_configured)
+
+
+def _bom_shortage_lines():
+    """最近几个 BOM 的缺口摘要（BOM 模块可选，失败时忽略）。"""
+    try:
+        from boms.models import Bom
+        from boms.services import analyze_bom
+
+        lines = []
+        for bom in Bom.objects.order_by("-created_at")[:BOM_LIMIT]:
+            analysis = analyze_bom(bom)
+            shortages = [
+                row for row in analysis["rows"] if row["status"] == "shortage"
+            ][:BOM_ROW_LIMIT]
+            if not shortages:
+                continue
+            lines.append(f"BOM「{bom.name}」缺口：")
+            for row in shortages:
+                lines.append(
+                    f"  - {row['model_number']} {row['name']}："
+                    f"需求 {row['required_quantity']}，"
+                    f"库存 {row['stock_quantity']}，"
+                    f"缺口 {row['shortage']} {row['unit']}"
+                )
+        return lines
+    except Exception:  # noqa: BLE001 - BOM 只是可选上下文
+        logger.debug("读取 BOM 上下文失败", exc_info=True)
+        return []
+
+
+def build_inventory_context():
+    """把当前库存整理成适合放进提示词的中文快照。"""
+    active = Component.objects.filter(is_active=True)
+    total = active.count()
+    low_qs = active.filter(
+        stock_quantity__lte=F("safety_stock"),
+    ).order_by("stock_quantity")[:LOW_STOCK_LIMIT]
+    low_stock_count = active.filter(
+        stock_quantity__lte=F("safety_stock"),
+    ).count()
+
+    lines = [
+        f"生成时间：{timezone.now().strftime('%Y-%m-%d %H:%M')}",
+        f"启用元件总数：{total}；低库存元件数：{low_stock_count}",
+        "",
+        "低库存元件（按库存从低到高，最多 {} 条）：".format(LOW_STOCK_LIMIT),
+    ]
+
+    low_rows = list(low_qs)
+    if not low_rows:
+        lines.append("  - 当前没有低库存元件。")
+    for component in low_rows:
+        lines.append(
+            f"  - {component.name} | 型号：{component.model_number}"
+            f" | 制造商：{component.manufacturer or '未填写'}"
+            f" | 封装：{component.package or '未填写'}"
+            f" | 库存：{component.stock_quantity} {component.unit}"
+            f" | 安全库存：{component.safety_stock} {component.unit}"
+            f" | 存放位置：{component.storage_location or '未填写'}"
+            f" | 供应商：{component.supplier or '未填写'}"
+            f" | 参考单价：{component.reference_price}"
+        )
+    if low_stock_count > len(low_rows):
+        lines.append(
+            f"  （另有 {low_stock_count - len(low_rows)} 个低库存元件未列出）"
+        )
+
+    bom_lines = _bom_shortage_lines()
+    if bom_lines:
+        lines.append("")
+        lines.append("最近 BOM 缺口：")
+        lines.extend(bom_lines)
+
+    return "\n".join(lines)
+
+
+def _sanitize_history(history):
+    messages = []
+    for item in (history or [])[-MAX_HISTORY_MESSAGES:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = str(item.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content[:MAX_MESSAGE_LENGTH]})
+    return messages
+
+
+def _post_chat(messages, config):
+    """实际调用 AI 接口，单独抽出便于测试时 mock。"""
+    base_url = (config.api_base_url or "").strip().rstrip("/")
+    if not base_url:
+        raise AIConfigError("尚未配置 AI 接口地址，请先到「AI 设置」填写。")
+
+    url = f"{base_url}/chat/completions"
+    payload = {
+        "model": config.model,
+        "messages": messages,
+        "temperature": config.temperature,
+        "max_tokens": config.max_tokens,
+        "stream": False,
+    }
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    api_key = (config.api_key or "").strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    request = urllib.request.Request(
+        url, data=data, headers=headers, method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=config.timeout) as response:
+            body = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            error_body = json.loads(exc.read().decode("utf-8", "ignore"))
+            detail = (
+                error_body.get("error", {}).get("message")
+                if isinstance(error_body, dict) else ""
+            ) or ""
+        except (ValueError, UnicodeDecodeError):
+            detail = ""
+        raise AIRequestError(
+            f"AI 接口返回错误（HTTP {exc.code}）"
+            + (f"：{detail}" if detail else "")
+        ) from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise AIRequestError(f"无法连接 AI 接口：{exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - 统一转换为页面提示
+        raise AIRequestError(f"AI 请求失败：{exc}") from exc
+
+    try:
+        result = json.loads(body)
+        answer = result["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise AIRequestError("AI 接口返回了无法解析的内容。") from exc
+
+    return {
+        "answer": str(answer).strip(),
+        "model": result.get("model") or payload["model"],
+        "usage": result.get("usage"),
+    }
+
+
+def chat(message, history=None, user=None):
+    """发送一条消息，返回 ``{answer, model, usage}``。"""
+    message = (message or "").strip()
+    if not message:
+        raise AIRequestError("请输入问题。")
+    if len(message) > MAX_MESSAGE_LENGTH:
+        raise AIRequestError(f"问题不能超过 {MAX_MESSAGE_LENGTH} 个字符。")
+
+    config = get_user_config(user)
+    if config is None or not config.is_configured:
+        raise AIConfigError(
+            "尚未配置 AI 接口。请先在「AI 设置」中填写接口地址、API Key 和模型。"
+        )
+
+    context = build_inventory_context()
+    messages = [
+        {"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{context}"},
+        *_sanitize_history(history),
+        {"role": "user", "content": message},
+    ]
+    return _post_chat(messages, config)

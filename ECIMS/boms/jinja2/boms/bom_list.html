@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}BOM 分析 · ECIMS{% endblock %}
+
+{% block content %}
+
+<div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-file-earmark-spreadsheet text-primary me-2"></i>BOM 分析
+        </h1>
+        <p class="text-muted small mb-0">导入物料清单，对比当前库存，找出缺口并生成补货建议</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url('boms:bom_import_template') }}" class="btn btn-light border">
+            <i class="bi bi-download me-1"></i> 下载模板
+        </a>
+        <a href="{{ url('boms:bom_import') }}" class="btn btn-primary shadow-sm">
+            <i class="bi bi-upload me-1"></i> 导入 BOM
+        </a>
+    </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+    <div class="card-header bg-white border-bottom py-3">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-5">
+                <label class="form-label small text-muted mb-1">BOM 名称</label>
+                <input type="text" name="q" value="{{ keyword }}" class="form-control"
+                       placeholder="搜索 BOM 名称">
+            </div>
+            <div class="col-md-3">
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-search me-1"></i>搜索
+                </button>
+                <a href="{{ url('boms:bom_list') }}" class="btn btn-light border">重置</a>
+            </div>
+        </form>
+    </div>
+    <div class="card-body py-2 small text-muted border-bottom">
+        共 <strong class="text-dark">{{ total_count }}</strong> 个 BOM
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr class="table-light">
+                    <th class="ps-4">BOM 名称</th>
+                    <th style="width: 120px;">行数</th>
+                    <th style="width: 160px;">创建人</th>
+                    <th style="width: 180px;">导入时间</th>
+                    <th class="text-end pe-4" style="width: 120px;">操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for bom in boms %}
+                <tr>
+                    <td class="ps-4">
+                        <a href="{{ url('boms:bom_detail', bom.pk) }}"
+                           class="text-decoration-none fw-medium text-dark">{{ bom.name }}</a>
+                        {% if bom.source_name %}
+                            <div class="text-muted small">{{ bom.source_name }}</div>
+                        {% endif %}
+                    </td>
+                    <td class="small">{{ bom.item_count }}</td>
+                    <td class="small text-muted">
+                        {{ bom.created_by.username|default("—", true) }}
+                    </td>
+                    <td class="small text-muted">
+                        {{ bom.created_at|date("Y-m-d H:i") }}
+                    </td>
+                    <td class="text-end pe-4">
+                        <a href="{{ url('boms:bom_detail', bom.pk) }}"
+                           class="btn btn-sm btn-light border" title="查看">
+                            <i class="bi bi-eye"></i>
+                        </a>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="5" class="text-center py-5">
+                        <div class="text-muted">
+                            <i class="bi bi-inbox display-4 d-block mb-3 opacity-50"></i>
+                            <p class="mb-2">还没有导入 BOM</p>
+                            <a href="{{ url('boms:bom_import') }}" class="btn btn-sm btn-primary">
+                                <i class="bi bi-upload"></i> 导入第一个 BOM
+                            </a>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endblock %}

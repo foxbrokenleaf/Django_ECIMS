@@ -22,9 +22,10 @@
 7. [元件与库存](#7-元件与库存)
 8. [申请单](#8-申请单)
 9. [标签与打印](#9-标签与打印)
-10. [错误码](#10-错误码)
-11. [移动端接入建议](#11-移动端接入建议)
-12. [扩展新接口](#12-扩展新接口)
+10. [BOM 与 AI](#10-bom-与-ai)
+11. [错误码](#11-错误码)
+12. [移动端接入建议](#12-移动端接入建议)
+13. [扩展新接口](#13-扩展新接口)
 
 ---
 
@@ -277,6 +278,20 @@ Authorization: Bearer <token>
 | GET | `/api/v1/labels/history/export/` | 导出打印记录 xlsx | 登录 |
 | GET | `/api/v1/labels/export/components/` | 导出元件标签清单 xlsx | 登录 |
 | GET | `/api/v1/components/{id}/label-preview/` | 标签预览数据 | 登录 |
+
+### BOM 与 AI
+
+| 方法 | 路径 | 说明 | 权限 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/boms/` | BOM 列表（分页） | 登录 |
+| POST | `/api/v1/boms/import/` | 导入 BOM（xlsx/csv） | 登录 |
+| POST | `/api/v1/boms/import/xml/preview/` | 解析 XML 并返回建议映射 | 登录 |
+| POST | `/api/v1/boms/import/xml/` | 按自定义映射导入 XML BOM | 登录 |
+| GET | `/api/v1/boms/import/template/` | 下载 BOM 模板 | 登录 |
+| GET | `/api/v1/boms/{id}/` | BOM 缺口分析 | 登录 |
+| POST/DELETE | `/api/v1/boms/{id}/delete/` | 删除 BOM（创建人/超级用户） | 登录 |
+| POST | `/api/v1/ai/chat/` | AI 库存分析对话 | 登录 |
+| GET/POST | `/api/v1/ai/config/` | 查看/修改自己的 AI 配置 | 登录 |
 
 ---
 
@@ -946,7 +961,246 @@ Authorization: Bearer <token>
 
 ---
 
-## 10. 错误码
+## 10. BOM 与 AI
+
+### 10.1 BOM 列表
+
+`GET /api/v1/boms/?q=产品&page=1&page_size=20`
+
+返回分页结构，`results` 中每项包含：
+
+```json
+{
+  "id": 1,
+  "name": "产品 A BOM",
+  "description": "",
+  "source_name": "product-a.xlsx",
+  "source_format": "xlsx",
+  "item_count": 12,
+  "created_by": "admin",
+  "created_at": "2026-12-04T10:00:00",
+  "updated_at": "2026-12-04T10:00:00"
+}
+```
+
+### 10.2 导入 BOM（xlsx / csv）
+
+`POST /api/v1/boms/import/`（`multipart/form-data`）
+
+| 字段 | 说明 |
+| --- | --- |
+| `file` | 必填，`.xlsx` / `.csv` |
+| `name` | 可选，留空用文件名 |
+| `description` | 可选 |
+
+文件列：
+
+```
+元件名称 | 型号/料号 | 制造商 | 数量 | 位号 | 备注 | UID
+```
+
+必填 `型号/料号`、`数量`；匹配顺序：UID → 型号+制造商 → 型号唯一。
+匹配不到的行也会保存；数量非法的行会跳过并出现在 `errors`。
+
+响应 `201`：
+
+```json
+{
+  "result": {
+    "total": 2,
+    "valid": 2,
+    "matched": 1,
+    "unmatched": 1,
+    "errors": [
+      {"row": 2, "message": "库中没有匹配的元件", "model": "UNKNOWN-1"}
+    ],
+    "errors_truncated": false
+  },
+  "bom": {
+    "id": 1,
+    "name": "产品 A BOM",
+    "summary": {
+      "item_count": 2,
+      "matched_items": 1,
+      "unmatched_items": 1,
+      "component_count": 1,
+      "shortage_components": 1,
+      "total_shortage": 10,
+      "suggested_purchase_total": 30
+    },
+    "items": [],
+    "unmatched": []
+  }
+}
+```
+
+模板下载：`GET /api/v1/boms/import/template/`（xlsx）。
+
+### 10.3 导入 XML BOM（自定义映射）
+
+立创等导出的 XML 结构不固定，API 分两步：先解析结构，再按用户映射导入。
+
+#### 1. 解析 XML，获取建议映射
+
+`POST /api/v1/boms/import/xml/preview/`（multipart，字段 `file`）
+
+响应：
+
+```json
+{
+  "source_name": "立创BOM.xml",
+  "row_candidates": [
+    {
+      "tag": "元件",
+      "path": "元件",
+      "count": 12,
+      "fields": ["元件名称", "型号", "制造商", "数量", "位号", "@id"]
+    }
+  ],
+  "field_paths": ["元件名称", "型号", "制造商", "数量", "位号", "@id"],
+  "suggested_row_tag": "元件",
+  "suggested_mapping": {
+    "name": "元件名称",
+    "model_number": "型号",
+    "manufacturer": "制造商",
+    "quantity": "数量",
+    "reference": "位号",
+    "remark": "",
+    "uid": ""
+  },
+  "mapping_fields": [
+    {"key": "name", "label": "元件名称"},
+    {"key": "model_number", "label": "型号/料号"}
+  ]
+}
+```
+
+- `row_candidates`：可选的「行节点」；
+- `field_paths`：该节点下可用路径；
+- 路径支持子节点（`型号`）、嵌套（`spec/model`）、属性（`@name`）；
+- 用户可完全改掉 `suggested_mapping`，例如把元件名称映射到
+  `立创BOM中的元件名称`。
+
+#### 2. 按映射导入
+
+`POST /api/v1/boms/import/xml/`（`multipart/form-data`）
+
+| 字段 | 说明 |
+| --- | --- |
+| `file` | 必填，`.xml` |
+| `row_tag` | 必填，行节点名，如 `元件` |
+| `mapping` | 必填，JSON 字符串，如 `{"model_number": "型号", "quantity": "数量"}` |
+| `name` / `description` | 可选 |
+
+`mapping` 的键固定为：
+
+`name`、`model_number`、`manufacturer`、`quantity`、`reference`、
+`remark`、`uid`。
+
+`model_number` 与 `quantity` 必须配置；未匹配到库内元件的行仍会保存。
+响应与 10.2 相同，`bom.source_format` 为 `xml`，`bom.mapping` 记录本次映射。
+
+### 10.4 BOM 缺口分析
+
+`GET /api/v1/boms/{id}/`
+
+`items` 每个元件一行：
+
+```json
+{
+  "component_id": 12,
+  "uid": "e001a0e7-...",
+  "name": "贴片电阻 10kΩ",
+  "model_number": "RC0603-10K",
+  "manufacturer": "Yageo",
+  "required_quantity": 60,
+  "stock_quantity": 50,
+  "safety_stock": 20,
+  "unit": "个",
+  "shortage": 10,
+  "suggested_purchase": 30,
+  "status": "shortage",
+  "references": "R1、R2",
+  "storage_location": "A柜",
+  "supplier": "立创商城"
+}
+```
+
+`status`：`shortage` / `below_safety` / `ok`。
+`unmatched` 是未匹配的原始 BOM 行。
+
+### 10.5 AI 库存对话与个人配置
+
+每个用户独立配置自己的 AI 接口，互不影响。
+
+#### 1. 查看配置
+
+`GET /api/v1/ai/config/`
+
+```json
+{
+  "configured": true,
+  "api_base_url": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "has_key": true,
+  "is_active": true,
+  "temperature": 0.3,
+  "max_tokens": 800,
+  "timeout": 30
+}
+```
+
+`api_key` 永远不会返回，只返回 `has_key`。
+
+#### 2. 修改配置
+
+`POST /api/v1/ai/config/`（也支持 `PUT` / `PATCH`）
+
+```json
+{
+  "api_base_url": "https://api.deepseek.com/v1",
+  "api_key": "sk-当前账户自己的密钥",
+  "model": "deepseek-chat",
+  "temperature": 0.3,
+  "max_tokens": 800,
+  "timeout": 30,
+  "is_active": true
+}
+```
+
+- `api_key` 留空表示保持原密钥；`clear_key: true` 表示清除；
+- 启用时接口地址和模型必填；
+- 只影响当前登录用户。
+
+#### 3. 发起对话
+
+`POST /api/v1/ai/chat/`
+
+```json
+{
+  "message": "分析当前低库存元件，给出补货建议",
+  "history": [
+    {"role": "user", "content": "上次的问题"},
+    {"role": "assistant", "content": "上次的回答"}
+  ]
+}
+```
+
+- 使用当前用户自己的 `AIUserConfig`；未配置返回 `503 ai_not_configured`；
+- 服务端附加当前库存与最近 BOM 缺口；
+- 返回：
+
+```json
+{
+  "answer": "建议优先补充 ...",
+  "model": "deepseek-chat",
+  "usage": {"prompt_tokens": 1000, "completion_tokens": 300}
+}
+```
+
+> 对话内容与库存摘要会发送到该用户配置的 AI 服务，请确认数据合规。
+
+## 11. 错误码
 
 | HTTP | `code` | 场景 |
 | --- | --- | --- |
@@ -962,25 +1216,31 @@ Authorization: Bearer <token>
 | 400 | `duplicate_category` | 品类名称冲突 |
 | 400 | `missing_file` | 批量导入未上传文件 |
 | 400 | `invalid_file` | 导入文件格式/表头/行数不合法 |
+| 400 | `xml_mapping_required` | XML 使用了表格导入接口，需改用 XML 映射接口 |
+| 400 | `missing_row_tag` | XML 导入未提供行节点 |
+| 400 | `invalid_mapping` | XML mapping 不是合法 JSON 对象 |
 | 400 | `no_ids` | 批量删除未提供 ID |
 | 400 | `no_names` | 批量新增子品类未提供名称 |
 | 400 | `too_many` | 批量新增品类超过 200 个 |
 | 400 | `no_components` | 打印未选择元件 |
 | 400 | `no_printer` | 未检测到可用打印机 |
 | 400 | `too_many_labels` | 单次打印超过 500 张 |
+| 400 | `no_message` | AI 对话未提供 message |
 | 401 | `invalid_credentials` | 用户名或密码错误（账号停用也走这里） |
 | 401 | `unauthorized` | 缺少 token、token 无效/过期、用户被停用 |
 | 403 | `forbidden` | 无权执行（非超级用户/非审批人/非本人） |
 | 409 | `protected` | 元件已被申请单引用，无法删除 |
-| 404 | `not_found` | 品类/元件/申请/模板不存在 |
+| 404 | `not_found` | 品类/元件/申请/模板/BOM 不存在 |
 | 405 | `method_not_allowed` | 请求方法不支持，响应带 `Allow` 头 |
+| 502 | `ai_error` | AI 接口调用失败 |
+| 503 | `ai_not_configured` | 未配置 AI API |
 | 503 | `printer_unavailable` | 打印助手不可用 |
 
 ---
 
-## 11. 移动端接入建议
+## 12. 移动端接入建议
 
-### 11.1 安全
+### 12.1 安全
 
 - **必须使用 HTTPS**：token 等同于密码，禁止在公网用 HTTP 明文传输；
 - token 存放在系统安全存储（Android Keystore / iOS Keychain），不要写日志；
@@ -992,7 +1252,7 @@ Authorization: Bearer <token>
 - 出入库与打印接口目前允许所有登录用户调用，如只给仓管使用，
   可在对应视图中增加 `is_staff` 判断。
 
-### 11.2 网络与离线
+### 12.2 网络与离线
 
 - 列表接口分页，移动端滚动加载传 `page`；
 - 扫码后优先调用 `/components/uid/{uid}/`，一次拿到详情与流水；
@@ -1000,7 +1260,7 @@ Authorization: Bearer <token>
 - 写操作（出入库、申请、打印）不要离线重试，避免重复登记；
   失败后先刷新详情确认。
 
-### 11.3 混合应用 / WebView（CORS）
+### 12.3 混合应用 / WebView（CORS）
 
 原生 App 不受浏览器同源策略影响，无需额外配置。若用 WebView、H5 或
 小程序直连本 API，需要处理 CORS：
@@ -1012,19 +1272,19 @@ Authorization: Bearer <token>
 然后在 `settings.py` 的 `INSTALLED_APPS`、`MIDDLEWARE` 中加入并按需配置
 `CORS_ALLOWED_ORIGINS`（不要长期使用 `CORS_ALLOW_ALL_ORIGINS=True`）。
 
-### 11.4 并发与数据库
+### 12.4 并发与数据库
 
 当前数据库是 SQLite，适合单机/小团队。移动端多用户高频写入时建议迁移到
 PostgreSQL/MySQL（改 `DATABASES` 并重新迁移），同时为 API 增加限流与审计。
 
-### 11.5 版本化
+### 12.5 版本化
 
 接口统一挂在 `/api/v1/`。未来不兼容改动请新增 `/api/v2/`，不要直接改
 `v1` 的字段含义，以免旧版 App 崩溃。
 
 ---
 
-## 12. 扩展新接口
+## 13. 扩展新接口
 
 以「库存预警列表」为例：
 

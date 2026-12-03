@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 50 秒，250 个用例）
+# 跑全部测试（约 57 秒，277 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -119,6 +119,18 @@ Django_ECIMS/
 │   │   ├── exports.py            # openpyxl 导出
 │   │   ├── tests.py
 │   │   └── jinja2/labels/*.html
+│   ├── boms/                     # BOM 导入与缺口分析
+│   │   ├── models.py             # Bom / BomItem
+│   │   ├── importers.py          # xlsx/csv 解析、匹配、模板
+│   │   ├── xml_importers.py      # XML 结构识别与字段映射
+│   │   ├── services.py           # 缺口分析
+│   │   ├── views.py  urls.py  admin.py  tests.py
+│   │   └── jinja2/boms/*.html
+│   ├── assistant/                # AI 库存助手
+│   │   ├── models.py  forms.py   # 每个用户的 AI 接口配置
+│   │   ├── services.py           # 库存上下文 + OpenAI 兼容接口调用
+│   │   ├── views.py  urls.py  tests.py
+│   │   └── jinja2/assistant/*.html
 │   └── api/                      # 移动端 JSON API（/api/v1/）
 │       ├── models.py             # ApiToken 访问令牌
 │       ├── auth.py               # Bearer Token 校验
@@ -126,6 +138,8 @@ Django_ECIMS/
 │       ├── component_views.py    # 品类、元件、库存接口
 │       ├── requisition_views.py  # 申请单接口
 │       ├── label_views.py        # 标签模板/打印/导出接口
+│       ├── bom_views.py          # BOM 导入/分析接口
+│       ├── ai_views.py           # AI 对话接口
 │       ├── serializers.py        # JSON 输出结构
 │       ├── views.py  urls.py
 │       ├── migrations/
@@ -143,7 +157,9 @@ Django_ECIMS/
 | `components` | 品类树、元件档案、库存流水；**全站基模板与 Jinja2 助手也放在这里** | `/components/` |
 | `requisitions` | 入库申请、使用申请、报损申请的提交与审批 | `/requisitions/inbound/` 等 |
 | `labels` | 标签模板维护、预览、批量打印、扫码查询、Excel 导出 | `/labels/` |
-| `api` | 移动端 JSON API：登录、用户、品类/元件 CRUD、申请审批、标签打印/导出、库存流水 | `/api/v1/` |
+| `boms` | BOM 导入、保存、与当前库存对比、缺口/补货建议 | `/boms/` |
+| `assistant` | AI 库存分析对话；每个账户独立配置自己的 AI 接口 | `/assistant/`、`/assistant/settings/` |
+| `api` | 移动端 JSON API：登录、用户、品类/元件 CRUD、申请审批、标签打印/导出、BOM、AI | `/api/v1/` |
 
 > 新增应用时不要忘记在 `ECIMS/settings.py` 的 `INSTALLED_APPS` 中注册，
 > 模板放进 `<app>/jinja2/<app>/` 目录（详见第 8 章）。
@@ -381,9 +397,31 @@ Authorization: Bearer <token>
 | GET | `/api/v1/labels/export/components/` | 导出元件清单 xlsx |
 | GET | `/api/v1/labels/history/export/` | 导出打印记录 xlsx |
 | GET | `/api/v1/components/<id>/label-preview/` | 标签预览数据 |
+| GET | `/api/v1/boms/` | BOM 列表 |
+| POST | `/api/v1/boms/import/` | 导入 BOM（xlsx/csv） |
+| POST | `/api/v1/boms/import/xml/preview/` | 解析 XML、返回建议映射 |
+| POST | `/api/v1/boms/import/xml/` | 按自定义映射导入 XML BOM |
+| GET | `/api/v1/boms/import/template/` | 下载 BOM 模板 |
+| GET | `/api/v1/boms/<id>/` | BOM 缺口分析 |
+| POST/DELETE | `/api/v1/boms/<id>/delete/` | 删除 BOM |
+| POST | `/api/v1/ai/chat/` | AI 库存分析对话 |
+| GET/POST | `/api/v1/ai/config/` | 查看/修改自己的 AI 配置 |
 
 完整的请求/响应示例、错误码和移动端接入建议见
 [ECIMS-移动端API文档.md](ECIMS-移动端API文档.md)，实现思路见第 13 章。
+
+### 4.8 BOM 与 AI
+
+| 方法 | 路径 | 视图名 | 访问要求 |
+| --- | --- | --- | --- |
+| GET | `/boms/` | `boms:bom_list` | 登录 |
+| GET/POST | `/boms/import/` | `boms:bom_import` | 登录 |
+| POST | `/boms/import/xml/` | `boms:bom_import_xml` | 登录 |
+| GET | `/boms/import/template/` | `boms:bom_import_template` | 登录 |
+| GET | `/boms/<int:pk>/` | `boms:bom_detail` | 登录 |
+| POST | `/boms/<int:pk>/delete/` | `boms:bom_delete` | 登录 + 创建人/超级用户 |
+| GET/POST | `/assistant/` | `assistant:chat` | 登录 |
+| GET/POST | `/assistant/settings/` | `assistant:settings` | 登录（仅自己的配置） |
 
 ---
 
@@ -498,6 +536,8 @@ Authorization: Bearer <token>
 | components | `0001_initial` → `0002_component_uid` → `0003_alter_component_uid` → `0004_alter_category_options_alter_category_code` |
 | requisitions | `0001_initial` → `0002_…` → `0003_…` → `0004_damageapply_related_outbound` |
 | labels | `0001_initial` → `0002_…gap…` |
+| boms | `0001_initial`（Bom / BomItem）→ `0002_bom_mapping_bom_source_format` |
+| assistant | `0001_initial`（AIUserConfig） |
 | api | `0001_initial`（ApiToken） |
 
 `0003_alter_component_uid` 只是把 `uid` 的表单属性（可编辑、可留空、帮助文本）
@@ -505,6 +545,38 @@ Authorization: Bearer <token>
 
 `0004_alter_category_options_alter_category_code` 把品类编码改为系统生成
 唯一 ID，并通过数据迁移把历史品类的旧编码全部替换为 `CAT-...`。
+
+### 5.8 BOM（boms）
+
+`ECIMS/boms/models.py`
+
+| 模型 | 字段/说明 |
+| --- | --- |
+| `Bom` | `name`、`description`、`source_name`、`source_format`、`mapping`、`created_by`、`created_at`、`updated_at` |
+| `BomItem` | `bom`、`component`（可空）、`raw_name`、`raw_model`、`manufacturer`、`quantity`、`reference`、`remark` |
+
+- 导入 BOM 后按型号/制造商/UID 匹配库内元件；
+- 支持 `.xlsx`、`.csv`、`.xml`；XML 由用户配置行节点与字段路径；
+- 匹配不到的行保留 `component=None`，详情页单独列出；
+- `component` 为 `SET_NULL`，元件硬删除后 BOM 仍保留原始型号与数量；
+- 缺口分析在 `boms/services.py::analyze_bom()`：需求、库存、缺口、
+  建议补货量（需求 + 安全库存 - 库存）。
+
+### 5.9 AIUserConfig（AI 接口配置）
+
+`ECIMS/assistant/models.py`
+
+| 字段 | 说明 |
+| --- | --- |
+| `user` | 一对一关联用户，每个账户一份配置 |
+| `api_base_url` | OpenAI 兼容接口地址，如 `https://api.deepseek.com/v1` |
+| `api_key` | 该用户自己的密钥；需要可逆保存才能调用接口 |
+| `model` / `temperature` / `max_tokens` / `timeout` | 模型与调用参数 |
+| `is_active` | 是否启用 |
+
+- 页面 `/assistant/settings/` 只能修改自己的配置；
+- API Key 不回显，也不通过 API 返回；留空保存表示保持原值；
+- 密钥以明文存储在 `db.sqlite3`，请限制数据库文件访问权限。
 
 ---
 
@@ -589,6 +661,36 @@ Authorization: Bearer <token>
 - 元件详情页展示创建人、创建/更新时间、最近 20 条流水；
 - 列表页顶部显示总数与低库存数量；
 - 标签打印记录保留操作人、模板、打印机、结果信息。
+
+### 6.6 BOM 缺口分析
+
+- 导入 BOM 后按以下顺序匹配库内元件：
+  1. `UID` 精确匹配；
+  2. `型号/料号 + 制造商`；
+  3. 无制造商时，型号在库内唯一才匹配。
+- 未匹配行保留在 BOM 中，不会阻止导入；
+- 支持 XML：用户选择行节点并把系统字段映射到 XML 路径
+  （子节点、嵌套路径或 `@属性`），映射保存在 `Bom.mapping`；
+- 同一元件的多行 BOM 会聚合需求数量；
+- 缺口 = max(BOM 需求 - 当前库存, 0)；
+- 建议补货量 = max(BOM 需求 + 安全库存 - 当前库存, 0)；
+- 状态：`shortage` 缺货 / `below_safety` 库存够 BOM 但低于安全库存 /
+  `ok` 充足。
+
+### 6.7 AI 库存助手
+
+- 使用 OpenAI 兼容的 Chat Completions 接口；
+- **每个账户独立配置**：`assistant.models.AIUserConfig`（一对一），
+  在 `/assistant/settings/` 修改自己的接口地址、API Key、模型、
+  温度、最大输出和超时；
+- API Key 只保存在服务端数据库，页面不回显，也不会通过 API 返回；
+- 页面 `/assistant/` 支持多轮对话，历史保存在 session（最多 20 条）；
+- 每次请求附加：启用元件总数、低库存元件（最多 50 条）、最近 3 个
+  BOM 的缺口；
+- API `POST /api/v1/ai/chat/`，body 为 `{"message": "...", "history": [...]}`；
+  配置接口 `GET/POST /api/v1/ai/config/`；
+- 库存数据会发送到该用户配置的外部 AI 服务，部署前需确认数据合规；
+- 未配置时页面与 API 都会给出明确提示，不影响其它功能。
 
 ---
 
@@ -1414,6 +1516,39 @@ def generate_category_code():
 - API：`POST /api/v1/categories/bulk-create/`，body
   `{"parent": 1, "names": ["0603", "0805"]}`。
 
+### 9.13 BOM 导入与扩展
+
+- 网页：`/boms/import/`；支持 `.xlsx`、`.csv` 和 `.xml`；
+- 表格模板：`boms/import/template/`；XML 上传后进入字段映射页面
+  （`/boms/import/xml/`），行节点与字段路径由用户自行配置；
+- API：
+  - `POST /api/v1/boms/import/`（xlsx/csv，multipart）
+  - `POST /api/v1/boms/import/xml/preview/`（返回建议映射）
+  - `POST /api/v1/boms/import/xml/`（file + row_tag + mapping）
+- 解析与匹配在 `boms/importers.py` 和 `boms/xml_importers.py`：
+  - `BOM_HEADERS`：表格允许的表头；
+  - `_match_component()`：UID → 型号+制造商 → 型号唯一；
+  - `inspect_xml()`：自动识别行节点/字段路径并建议映射；
+  - `import_xml_bom()`：按用户映射生成 BOM 明细；
+  - `import_bom()`：表格导入。
+- 缺口分析在 `boms/services.py::analyze_bom()`；
+- 增加 BOM 列时同步改 `BOM_HEADERS`、`_match_component()`、
+  `build_bom_template()` 和测试；XML 映射字段列表在
+  `xml_importers.MAPPING_FIELDS`。
+
+### 9.14 AI 库存助手配置与替换
+
+- 页面：`/assistant/`；配置页：`/assistant/settings/`；
+  API：`POST /api/v1/ai/chat/`，配置接口 `GET/POST /api/v1/ai/config/`；
+- 服务封装在 `assistant/services.py`：
+  - `build_inventory_context()`：库存摘要；
+  - `_post_chat(messages, config)`：调用 OpenAI 兼容的 `/chat/completions`；
+  - `chat(message, history, user)`：读取当前用户自己的 `AIUserConfig`；
+- 更换 AI 服务商只需用户在配置页改接口地址和模型（保持
+  OpenAI Chat Completions 兼容即可）；
+- 测试通过 mock `_post_chat`，不会真实联网；
+- 上下文会包含 BOM 缺口；如需增加字段，改 `build_inventory_context()`。
+
 ---
 
 ## 10. 测试与调试
@@ -1436,7 +1571,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**250 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**277 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1445,7 +1580,9 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 | `components/tests.py` | Jinja2 助手、品类/元件页面、筛选、增改删、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出、扫码 |
-| `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签打印/导出、出入库接口 |
+| `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
+| `assistant/tests.py` | 库存上下文、个人 AI 配置、对话服务（mock）、页面 |
+| `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签、BOM、AI、出入库接口 |
 | `accounts/tests.py` | 登录/退出/权限 |
 
 ### 10.3 写测试的常用套路
@@ -1589,7 +1726,9 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 库存流水与出入库/盘点登记；
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；
 - 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
-- 元件清单与打印记录的 Excel 导出（xlsx）。
+- 元件清单与打印记录的 Excel 导出（xlsx）；
+- BOM 导入（xlsx/csv/XML 自定义映射）、列表、详情、缺口分析与删除；
+- AI 库存分析对话（每个账户独立配置 OpenAI 兼容接口）。
 
 30 秒试一下：
 
@@ -1616,15 +1755,23 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `api/component_views.py` | 品类、元件 CRUD、扫码、库存流水/出入库 |
 | `api/requisition_views.py` | 入库/使用/报损申请的列表、提交、取消、审批 |
 | `api/label_views.py` | 标签模板、打印机、打印、预览、历史、Excel 导出 |
-| `api/serializers.py` | 元件/品类/流水/申请/标签/用户的 JSON 结构 |
+| `api/bom_views.py` | BOM 表格/XML 导入、列表、详情、删除 |
+| `api/ai_views.py` | AI 对话与个人接口配置 |
+| `api/serializers.py` | 元件/品类/流水/申请/标签/BOM/用户的 JSON 结构 |
 | `api/urls.py` | `/api/v1/` 路由 |
 | `api/admin.py` | 令牌后台（只读，删除即吊销） |
-| `api/tests.py` | 86 个接口测试 |
+| `api/tests.py` | 98 个接口测试 |
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
 | `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
+| `boms/importers.py` | BOM 解析、元件匹配、模板生成 |
+| `boms/xml_importers.py` | XML 结构识别、字段映射、XML 导入 |
+| `boms/services.py` | BOM 缺口分析 |
+| `assistant/models.py` | 每个用户的 AI 接口配置 |
+| `assistant/forms.py` | AI 配置表单 |
+| `assistant/services.py` | 库存上下文 + 按用户配置调用 AI |
 | `requisitions/services.py` | 申请提交与审批服务（网页与 API 共用） |
 | `labels/queries.py` | 标签页元件/打印记录筛选（网页与 API 共用） |
-| `settings.py` | `INSTALLED_APPS`、`API_TOKEN_TTL_DAYS`（默认 30 天） |
+| `settings.py` | `INSTALLED_APPS`、`API_TOKEN_TTL_DAYS` |
 | `ECIMS/urls.py` | 挂载 `path("api/v1/", include("api.urls"))` |
 
 ### 13.3 设计约定
@@ -1651,7 +1798,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 ### 13.5 扩展接口
 
 新增接口的标准流程（以库存预警列表为例）见
-[ECIMS-移动端API文档.md](ECIMS-移动端API文档.md) 第 12 章，核心是：
+[ECIMS-移动端API文档.md](ECIMS-移动端API文档.md) 第 13 章，核心是：
 
 1. `api/serializers.py` 加输出函数；
 2. 对应的 `api/component_views.py` / `requisition_views.py` /
