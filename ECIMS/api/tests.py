@@ -5,11 +5,13 @@ import uuid
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from components.models import Category, Component, StockRecord
+from labels.models import LabelPrintRecord, LabelTemplate
+from requisitions.models import ApplyStatus, InboundApply, OutboundApply
 
 from .models import ApiToken
 
@@ -23,6 +25,9 @@ class ApiTestBase(TestCase):
     def setUpTestData(cls):
         cls.user = User.objects.create_user(
             username="api-user", password="test-pass-123",
+        )
+        cls.superuser = User.objects.create_superuser(
+            username="api-root", email="root@example.com", password="test-pass-123",
         )
         cls.category = Category.objects.create(name="电阻", code="RES-API")
         cls.component = Component.objects.create(
@@ -42,13 +47,28 @@ class ApiTestBase(TestCase):
             content_type="application/json",
         )
 
-    def obtain_token(self):
-        response = self.login()
+    def obtain_token(self, username="api-user", password="test-pass-123"):
+        response = self.login(username=username, password=password)
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["token"]
 
     def auth_headers(self, token):
         return {"Authorization": f"Bearer {token}"}
+
+    def json_request(self, method, name, payload=None, token=None,
+                     args=None, query=None):
+        """发 JSON 请求的小工具：method 取 get/post/patch/put/delete。"""
+        kwargs = {}
+        if token:
+            kwargs["headers"] = self.auth_headers(token)
+        if query is not None:
+            kwargs["data"] = query
+        if payload is not None:
+            kwargs["data"] = json.dumps(payload)
+            kwargs["content_type"] = "application/json"
+        return getattr(self.client, method)(
+            reverse(name, args=args or []), **kwargs,
+        )
 
 
 class ApiAuthTests(ApiTestBase):
@@ -388,4 +408,575 @@ class StockApiTests(ApiTestBase):
             data=json.dumps({"record_type": "IN", "quantity": 1}),
             content_type="application/json",
         )
+        self.assertEqual(response.status_code, 401)
+
+
+class ComponentWriteApiTests(ApiTestBase):
+    """元件/品类的新增、编辑、停用接口。"""
+
+    def setUp(self):
+        self.super_token = self.obtain_token("api-root")
+
+    def payload(self, **overrides):
+        data = {
+            "name": "新元件",
+            "model_number": "NEW-API-1",
+            "category": self.category.pk,
+            "mount_type": "THT",
+            "value": "4.7kΩ",
+            "safety_stock": 5,
+            "unit": "个",
+            "reference_price": "0.0200",
+            "extra_specs": {"温度系数": "±50ppm"},
+        }
+        data.update(overrides)
+        return data
+
+    def test_create_component_with_initial_stock_and_uid(self):
+        manual_uid = "99999999-8888-7777-6666-555555555555"
+        response = self.json_request(
+            "post", "api:component_create",
+            self.payload(uid=manual_uid, initial_stock=12),
+            token=self.super_token,
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(payload["uid"], manual_uid)
+        self.assertEqual(payload["stock_quantity"], 12)
+        self.assertEqual(payload["extra_specs"], {"温度系数": "±50ppm"})
+        self.assertEqual(payload["created_by"], "api-root")
+
+        component = Component.objects.get(pk=payload["id"])
+        record = component.stock_records.get()
+        self.assertEqual(record.quantity, 12)
+        self.assertEqual(record.record_type, StockRecord.RecordType.IN)
+
+    def test_create_component_generates_uid_when_blank(self):
+        response = self.json_request(
+            "post", "api:component_create",
+            self.payload(uid=""), token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["uid"])
+
+    def test_create_component_requires_superuser(self):
+        response = self.json_request(
+            "post", "api:component_create",
+            self.payload(), token=self.obtain_token(),
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], "forbidden")
+
+    def test_create_component_validation_errors(self):
+        response = self.json_request(
+            "post", "api:component_create",
+            self.payload(name=""), token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("name", response.json()["errors"])
+
+    def test_edit_component_partial_update(self):
+        original_uid = self.component.uid
+        response = self.json_request(
+            "patch", "api:component_edit",
+            {"name": "改名后的电阻", "stock_quantity": 999},
+            token=self.obtain_token(), args=[self.component.pk],
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["name"], "改名后的电阻")
+        self.assertEqual(payload["model_number"], "RC0603-10K")
+        self.assertEqual(payload["stock_quantity"], 50)
+        self.assertEqual(payload["uid"], str(original_uid))
+
+    def test_edit_component_uid_cannot_change(self):
+        response = self.json_request(
+            "patch", "api:component_edit",
+            {"uid": "99999999-8888-7777-6666-555555555555"},
+            token=self.obtain_token(), args=[self.component.pk],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.component.refresh_from_db()
+        self.assertEqual(response.json()["uid"], str(self.component.uid))
+
+    def test_delete_component_is_soft(self):
+        response = self.json_request(
+            "post", "api:component_delete", {},
+            token=self.obtain_token(), args=[self.component.pk],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.component.refresh_from_db()
+        self.assertFalse(self.component.is_active)
+        self.assertTrue(Component.objects.filter(pk=self.component.pk).exists())
+
+
+class CategoryWriteApiTests(ApiTestBase):
+    def setUp(self):
+        self.super_token = self.obtain_token("api-root")
+
+    def test_create_category_and_detail(self):
+        response = self.json_request(
+            "post", "api:category_create",
+            {"name": "贴片电阻", "code": "RES-API-SMD", "parent": self.category.pk},
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+        self.assertEqual(payload["parent_id"], self.category.pk)
+
+        detail = self.json_request(
+            "get", "api:category_detail",
+            token=self.obtain_token(), args=[payload["id"]],
+        ).json()
+        self.assertEqual(detail["children"], [])
+        self.assertEqual(detail["components"], [])
+
+    def test_create_category_requires_superuser(self):
+        response = self.json_request(
+            "post", "api:category_create",
+            {"name": "无权限", "code": "NO-PERM"},
+            token=self.obtain_token(),
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_duplicate_code_rejected(self):
+        response = self.json_request(
+            "post", "api:category_create",
+            {"name": "重复编码", "code": self.category.code},
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "duplicate_code")
+
+    def test_edit_category_rejects_cycle(self):
+        child = Category.objects.create(
+            name="子品类", code="CHILD-API", parent=self.category,
+        )
+        response = self.json_request(
+            "patch", "api:category_edit",
+            {"parent": child.pk},
+            token=self.super_token, args=[self.category.pk],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "invalid_parent")
+
+    def test_delete_category_is_soft(self):
+        child = Category.objects.create(
+            name="待停用品类", code="DEL-API", parent=self.category,
+        )
+        response = self.json_request(
+            "post", "api:category_delete", {},
+            token=self.super_token, args=[child.pk],
+        )
+        self.assertEqual(response.status_code, 200)
+        child.refresh_from_db()
+        self.assertFalse(child.is_active)
+
+
+class RequisitionApiTests(ApiTestBase):
+    def setUp(self):
+        self.user_token = self.obtain_token()
+        self.super_token = self.obtain_token("api-root")
+
+    def create_inbound(self, token=None, **overrides):
+        payload = {
+            "component": self.component.pk,
+            "quantity": 5,
+            "reason": "补货",
+        }
+        payload.update(overrides)
+        return self.json_request(
+            "post", "api:requisition_list", payload,
+            token=token or self.user_token, args=["inbound"],
+        )
+
+    def test_create_inbound_apply(self):
+        response = self.create_inbound()
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(payload["kind"], "inbound")
+        self.assertEqual(payload["status"], ApplyStatus.PENDING)
+        self.assertTrue(payload["apply_no"].startswith("IN-"))
+        self.assertEqual(payload["applicant"], "api-user")
+
+    def test_list_only_shows_own_applies_for_normal_user(self):
+        self.create_inbound()
+        InboundApply.objects.create(
+            applicant=self.superuser, component=self.component, quantity=1,
+        )
+
+        response = self.json_request(
+            "get", "api:requisition_list",
+            token=self.user_token, args=["inbound"],
+        )
+        self.assertEqual(response.json()["count"], 1)
+
+        response = self.json_request(
+            "get", "api:requisition_list",
+            token=self.super_token, args=["inbound"],
+        )
+        self.assertEqual(response.json()["count"], 2)
+
+    def test_cancel_own_pending_apply(self):
+        apply_obj = InboundApply.objects.create(
+            applicant=self.user, component=self.component, quantity=1,
+        )
+        response = self.json_request(
+            "post", "api:requisition_cancel", {},
+            token=self.user_token, args=["inbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 200)
+        apply_obj.refresh_from_db()
+        self.assertEqual(apply_obj.status, ApplyStatus.CANCELED)
+
+    def test_cannot_cancel_other_users_apply(self):
+        apply_obj = InboundApply.objects.create(
+            applicant=self.superuser, component=self.component, quantity=1,
+        )
+        response = self.json_request(
+            "post", "api:requisition_cancel", {},
+            token=self.user_token, args=["inbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_review_requires_approver(self):
+        apply_obj = InboundApply.objects.create(
+            applicant=self.user, component=self.component, quantity=1,
+        )
+        response = self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.user_token, args=["inbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_approve_inbound_updates_stock(self):
+        apply_obj = InboundApply.objects.create(
+            applicant=self.user, component=self.component, quantity=5,
+        )
+        response = self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.super_token, args=["inbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 200)
+
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.stock_quantity, 55)
+        apply_obj.refresh_from_db()
+        self.assertEqual(apply_obj.status, ApplyStatus.APPROVED)
+        record = self.component.stock_records.get(source_id=apply_obj.pk)
+        self.assertEqual(record.source_type, "inbound_apply")
+        self.assertEqual(record.quantity, 5)
+
+    def test_approve_inbound_custom_creates_component(self):
+        response = self.create_inbound(
+            component=None, custom_name="自定义芯片",
+            custom_model="CUSTOM-API-1", quantity=7,
+        )
+        self.assertEqual(response.status_code, 201)
+        apply_id = response.json()["id"]
+
+        response = self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.super_token, args=["inbound", apply_id],
+        )
+        self.assertEqual(response.status_code, 200)
+
+        component = Component.objects.get(model_number="CUSTOM-API-1")
+        self.assertEqual(component.name, "自定义芯片")
+        self.assertEqual(component.stock_quantity, 7)
+        self.assertEqual(component.stock_records.get().quantity, 7)
+
+    def test_reject_does_not_change_stock(self):
+        apply_obj = InboundApply.objects.create(
+            applicant=self.user, component=self.component, quantity=5,
+        )
+        response = self.json_request(
+            "post", "api:requisition_review",
+            {"action": "reject", "review_note": "不需要"},
+            token=self.super_token, args=["inbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.stock_quantity, 50)
+        apply_obj.refresh_from_db()
+        self.assertEqual(apply_obj.status, ApplyStatus.REJECTED)
+
+    def test_approve_outbound_deducts_stock(self):
+        response = self.json_request(
+            "post", "api:requisition_list",
+            {"component": self.component.pk, "quantity": 10, "purpose": "研发"},
+            token=self.user_token, args=["outbound"],
+        )
+        apply_id = response.json()["id"]
+
+        response = self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.super_token, args=["outbound", apply_id],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.stock_quantity, 40)
+
+    def test_insufficient_stock_on_approval(self):
+        apply_obj = OutboundApply.objects.create(
+            applicant=self.user, component=self.component, quantity=10,
+        )
+        self.component.stock_quantity = 3
+        self.component.save(update_fields=["stock_quantity"])
+
+        response = self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.super_token, args=["outbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "insufficient_stock")
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.stock_quantity, 3)
+        self.assertFalse(self.component.stock_records.exists())
+
+    def test_damage_apply_inherits_outbound_and_deducts(self):
+        response = self.json_request(
+            "post", "api:requisition_list",
+            {"component": self.component.pk, "quantity": 10, "purpose": "测试"},
+            token=self.user_token, args=["outbound"],
+        )
+        outbound_id = response.json()["id"]
+        self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.super_token, args=["outbound", outbound_id],
+        )
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.stock_quantity, 40)
+
+        response = self.json_request(
+            "post", "api:requisition_list",
+            {"related_outbound": outbound_id, "reason": "损坏"},
+            token=self.user_token, args=["damage"],
+        )
+        self.assertEqual(response.status_code, 201)
+        damage = response.json()
+        self.assertEqual(damage["component"]["id"], self.component.pk)
+        self.assertEqual(damage["quantity"], 10)
+
+        response = self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.super_token, args=["damage", damage["id"]],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.stock_quantity, 30)
+
+
+class UserApiTests(ApiTestBase):
+    def setUp(self):
+        self.super_token = self.obtain_token("api-root")
+
+    def test_user_list_requires_superuser(self):
+        response = self.json_request(
+            "get", "api:user_list", token=self.obtain_token(),
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_user_list_for_superuser(self):
+        response = self.json_request(
+            "get", "api:user_list", token=self.super_token,
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(payload["count"], 2)
+
+    def test_create_user_and_login(self):
+        response = self.json_request(
+            "post", "api:user_list",
+            {"username": "mobile-user", "password": "mobile-pass-123"},
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["username"], "mobile-user")
+
+        login = self.login("mobile-user", "mobile-pass-123")
+        self.assertEqual(login.status_code, 200)
+
+    def test_create_user_duplicate_name(self):
+        response = self.json_request(
+            "post", "api:user_list",
+            {"username": "api-user", "password": "mobile-pass-123"},
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_create_superuser(self):
+        response = self.json_request(
+            "post", "api:superuser_create",
+            {"username": "mobile-root", "password": "mobile-pass-123",
+             "email": "root@example.com"},
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["is_superuser"])
+
+    def test_dashboard(self):
+        response = self.json_request(
+            "get", "api:dashboard", token=self.super_token,
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(payload["user_count"], 2)
+        self.assertTrue(payload["managed_users"])
+
+
+@override_settings(DTPWEB_DRY_RUN=True)
+class LabelApiTests(ApiTestBase):
+    def setUp(self):
+        self.super_token = self.obtain_token("api-root")
+        self.user_token = self.obtain_token()
+
+    def create_template(self, **overrides):
+        payload = {
+            "name": "API 标签模板",
+            "width_mm": "40.0",
+            "height_mm": "30.0",
+        }
+        payload.update(overrides)
+        return self.json_request(
+            "post", "api:label_template_create", payload,
+            token=self.super_token,
+        )
+
+    def test_create_template(self):
+        response = self.create_template()
+        payload = response.json()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(payload["name"], "API 标签模板")
+        self.assertEqual(payload["width_mm"], "40.0")
+        self.assertFalse(payload["is_default"])
+
+    def test_create_template_requires_superuser(self):
+        response = self.json_request(
+            "post", "api:label_template_create",
+            {"name": "无权限模板"}, token=self.user_token,
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_edit_and_toggle_template(self):
+        template_id = self.create_template().json()["id"]
+
+        response = self.json_request(
+            "patch", "api:label_template_edit",
+            {"width_mm": "50.0"}, token=self.super_token,
+            args=[template_id],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["width_mm"], "50.0")
+
+        response = self.json_request(
+            "post", "api:label_template_toggle", {},
+            token=self.super_token, args=[template_id],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["template"]["is_active"])
+
+    def test_printer_list(self):
+        response = self.json_request(
+            "get", "api:label_printers", token=self.user_token,
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(payload["service_available"])
+        self.assertTrue(payload["printers"])
+
+    def test_label_print_creates_records(self):
+        template = LabelTemplate.objects.create(
+            name="打印模板", width_mm=40, height_mm=30, is_default=True,
+        )
+        response = self.json_request(
+            "post", "api:label_print",
+            {"components": [self.component.pk], "template": template.pk,
+             "copies": 2},
+            token=self.user_token,
+        )
+        payload = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["label_count"], 2)
+        self.assertEqual(len(payload["records"]), 1)
+
+        record = LabelPrintRecord.objects.get()
+        self.assertEqual(record.component, self.component)
+        self.assertEqual(record.copies, 2)
+        self.assertEqual(record.status, LabelPrintRecord.Status.SUCCESS)
+        self.assertEqual(str(record.component_uid), str(self.component.uid))
+
+    def test_label_print_requires_components(self):
+        response = self.json_request(
+            "post", "api:label_print", {}, token=self.user_token,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "no_components")
+
+    def test_label_history_permissions(self):
+        LabelPrintRecord.objects.create(
+            component=self.component, component_name=self.component.name,
+            component_model=self.component.model_number,
+            component_uid=self.component.uid, copies=1,
+            operator=self.superuser, status=LabelPrintRecord.Status.SUCCESS,
+        )
+        LabelPrintRecord.objects.create(
+            component=self.component, component_name=self.component.name,
+            component_model=self.component.model_number,
+            component_uid=self.component.uid, copies=1,
+            operator=self.user, status=LabelPrintRecord.Status.SUCCESS,
+        )
+
+        normal = self.json_request(
+            "get", "api:label_history", token=self.user_token,
+        ).json()
+        self.assertEqual(normal["count"], 1)
+
+        admin = self.json_request(
+            "get", "api:label_history", token=self.super_token,
+        ).json()
+        self.assertEqual(admin["count"], 2)
+
+    def test_label_preview(self):
+        template = LabelTemplate.objects.create(
+            name="预览模板", width_mm=40, height_mm=30, is_default=True,
+        )
+        response = self.json_request(
+            "get", "api:label_preview", token=self.user_token,
+            args=[self.component.pk], query={"template": template.pk},
+        )
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["template"]["id"], template.pk)
+        self.assertTrue(payload["layout"]["lines"])
+
+    def test_export_components_xlsx(self):
+        response = self.client.get(
+            reverse("api:label_export_components"),
+            headers=self.auth_headers(self.user_token),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertIn("filename*=UTF-8''", response["Content-Disposition"])
+
+    def test_export_history_xlsx(self):
+        response = self.client.get(
+            reverse("api:label_export_history"),
+            headers=self.auth_headers(self.user_token),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "spreadsheetml", response["Content-Type"],
+        )
+
+    def test_export_requires_auth(self):
+        response = self.client.get(reverse("api:label_export_components"))
         self.assertEqual(response.status_code, 401)

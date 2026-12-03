@@ -12,6 +12,8 @@ def user_payload(user):
         "email": user.email,
         "is_staff": user.is_staff,
         "is_superuser": user.is_superuser,
+        "is_active": user.is_active,
+        "date_joined": _datetime(user.date_joined),
         "last_login": _datetime(user.last_login),
     }
 
@@ -90,3 +92,104 @@ def component_payload(component, request=None, include_records=False):
             for record in component.stock_records.select_related("operator")[:20]
         ]
     return payload
+
+
+def _component_brief(component):
+    if component is None:
+        return None
+    return {
+        "id": component.pk,
+        "uid": str(component.uid),
+        "name": component.name,
+        "model_number": component.model_number,
+    }
+
+
+def requisition_payload(apply_obj):
+    related = getattr(apply_obj, "related_outbound", None)
+    return {
+        "id": apply_obj.pk,
+        "apply_no": apply_obj.apply_no,
+        "display_no": getattr(
+            apply_obj, "display_apply_no", apply_obj.apply_no,
+        ),
+        "kind": apply_obj.apply_kind,
+        "status": apply_obj.status,
+        "status_display": apply_obj.get_status_display(),
+        "applicant": (
+            apply_obj.applicant.username if apply_obj.applicant_id else None
+        ),
+        "component": _component_brief(apply_obj.component),
+        "custom_name": getattr(apply_obj, "custom_name", ""),
+        "custom_model": getattr(apply_obj, "custom_model", ""),
+        "quantity": apply_obj.quantity,
+        "reason": getattr(apply_obj, "reason", ""),
+        "purpose": getattr(apply_obj, "purpose", ""),
+        "related_outbound": (
+            {"id": related.pk, "apply_no": related.apply_no}
+            if related is not None else None
+        ),
+        "reviewer": (
+            apply_obj.reviewer.username if apply_obj.reviewer_id else None
+        ),
+        "review_note": apply_obj.review_note,
+        "created_at": _datetime(apply_obj.created_at),
+        "reviewed_at": _datetime(apply_obj.reviewed_at),
+    }
+
+
+def label_template_payload(template):
+    return {
+        "id": template.pk,
+        "name": template.name,
+        "description": template.description,
+        "width_mm": str(template.width_mm),
+        "height_mm": str(template.height_mm),
+        "font_name": template.font_name,
+        "margin_mm": str(template.margin_mm),
+        "line_spacing_mm": str(template.line_spacing_mm),
+        "font_scale": str(template.font_scale),
+        "include_qr": template.include_qr,
+        "qr_content": template.qr_content,
+        "qr_content_display": template.get_qr_content_display(),
+        "qr_size_mm": str(template.qr_size_mm),
+        "qr_position": template.qr_position,
+        "qr_position_display": template.get_qr_position_display(),
+        "gap_type": template.gap_type,
+        "gap_type_display": template.get_gap_type_display(),
+        "gap_mm": str(template.gap_mm),
+        "show_value": template.show_value,
+        "show_package": template.show_package,
+        "show_stock": template.show_stock,
+        "show_location": template.show_location,
+        "show_batch": template.show_batch,
+        "show_manufacturer": template.show_manufacturer,
+        "show_category": template.show_category,
+        "default_copies": template.default_copies,
+        "is_default": template.is_default,
+        "is_active": template.is_active,
+        "created_at": _datetime(template.created_at),
+        "updated_at": _datetime(template.updated_at),
+    }
+
+
+def label_print_record_payload(record):
+    return {
+        "id": record.pk,
+        "batch_id": str(record.batch_id),
+        "component_id": record.component_id,
+        "component_name": record.component_name,
+        "component_model": record.component_model,
+        "component_uid": (
+            str(record.component_uid) if record.component_uid else None
+        ),
+        "template_id": record.template_id,
+        "template_name": record.template_name,
+        "copies": record.copies,
+        "printer_name": record.printer_name,
+        "status": record.status,
+        "status_display": record.get_status_display(),
+        "message": record.message,
+        "operator": record.operator.username if record.operator_id else None,
+        "created_at": _datetime(record.created_at),
+    }

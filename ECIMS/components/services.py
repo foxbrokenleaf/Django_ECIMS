@@ -21,6 +21,31 @@ class InsufficientStock(Exception):
         )
 
 
+def create_component_from_form(form, user):
+    """保存新增元件表单；初始入库数量 > 0 时同步写一条入库流水。"""
+    with transaction.atomic():
+        component = form.save(commit=False)
+        component.created_by = user
+        component.save()
+
+        initial_stock = form.cleaned_data.get("initial_stock") or 0
+        if initial_stock:
+            StockRecord.objects.create(
+                component=component,
+                record_type=StockRecord.RecordType.IN,
+                quantity=initial_stock,
+                quantity_after=initial_stock,
+                unit_price=component.reference_price,
+                batch_number=component.batch_number,
+                storage_location=component.storage_location,
+                remark="新增元件初始入库",
+                operator=user,
+            )
+            component.stock_quantity = initial_stock
+            component.save(update_fields=["stock_quantity", "updated_at"])
+    return component
+
+
 def register_stock_movement(
     component,
     *,

@@ -3,7 +3,6 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import transaction
 from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -12,11 +11,14 @@ from .forms import ComponentForm, StockAdjustForm
 from .models import (
     Category,
     Component,
-    StockRecord,
     category_subtree_ids,
     component_keyword_q,
 )
-from .services import InsufficientStock, register_stock_movement
+from .services import (
+    InsufficientStock,
+    create_component_from_form,
+    register_stock_movement,
+)
 
 PAGE_SIZE = 20
 
@@ -169,27 +171,7 @@ def component_create(request):
     if request.method == "POST":
         form = ComponentForm(request.POST, request.FILES)
         if form.is_valid():
-            with transaction.atomic():
-                component = form.save(commit=False)
-                component.created_by = request.user
-                component.save()
-
-                initial_stock = form.cleaned_data.get("initial_stock") or 0
-                if initial_stock:
-                    StockRecord.objects.create(
-                        component=component,
-                        record_type=StockRecord.RecordType.IN,
-                        quantity=initial_stock,
-                        quantity_after=initial_stock,
-                        unit_price=component.reference_price,
-                        batch_number=component.batch_number,
-                        storage_location=component.storage_location,
-                        remark="新增元件初始入库",
-                        operator=request.user,
-                    )
-                    component.stock_quantity = initial_stock
-                    component.save(update_fields=["stock_quantity", "updated_at"])
-
+            component = create_component_from_form(form, request.user)
             messages.success(request, f"元件「{component.name}」创建成功")
             return redirect("components:component_detail", pk=component.pk)
     else:

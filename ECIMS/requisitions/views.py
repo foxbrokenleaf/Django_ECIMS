@@ -2,36 +2,28 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from components.models import Category, Component, StockRecord
-from .forms import DamageApplyForm, InboundApplyForm, OutboundApplyForm
-from .models import ApplyStatus, DamageApply, InboundApply, OutboundApply
+from .models import ApplyStatus
+from .services import (
+    APPLY_FORMS,
+    APPLY_MODELS,
+    APPLY_TITLES,
+    ApplyError,
+    review_apply as review_apply_service,
+    save_new_apply,
+)
 
 PAGE_SIZE = 20
 
-MODEL_MAP = {
-    "inbound":  InboundApply,
-    "outbound": OutboundApply,
-    "damage":   DamageApply,
-}
+MODEL_MAP = APPLY_MODELS
+TITLE_MAP = APPLY_TITLES
+FORM_MAP = APPLY_FORMS
 TEMPLATE_MAP = {
     "inbound":  "requisitions/inbound_list.html",
     "outbound": "requisitions/outbound_list.html",
     "damage":   "requisitions/damage_list.html",
-}
-TITLE_MAP = {
-    "inbound":  "入库申请",
-    "outbound": "使用申请",
-    "damage":   "报损申请",
-}
-FORM_MAP = {
-    "inbound":  InboundApplyForm,
-    "outbound": OutboundApplyForm,
-    "damage":   DamageApplyForm,
 }
 
 
@@ -51,16 +43,7 @@ def _apply_common(request, kind):
     if request.method == "POST":
         form = FORM_MAP[kind](request.POST)
         if form.is_valid():
-            apply_obj = form.save(commit=False)
-            apply_obj.applicant = request.user
-            
-            # ★ 针对报损申请：自动从关联使用申请里继承元件和数量
-            if kind == "damage" and apply_obj.related_outbound_id:
-                apply_obj.component = apply_obj.related_outbound.component
-                apply_obj.quantity = apply_obj.related_outbound.quantity
-                
-            apply_obj.full_clean()
-            apply_obj.save()
+            apply_obj = save_new_apply(form, kind, request.user)
             messages.success(
                 request,
                 f"{TITLE_MAP[kind]} {_display_no(apply_obj)} 已提交，等待审批",
@@ -155,86 +138,11 @@ def review_apply(request, kind, pk):
     action = request.POST.get("action")  # approve / reject
     note = request.POST.get("review_note", "").strip()
 
-    with transaction.atomic():
-        # 入库申请且未选库内元件：审批通过时先自动建档，再入库
-        if kind == "inbound" and not apply_obj.component_id and action == "approve":
-            default_category = (
-                Category.objects.filter(code="TEMP", is_active=True).first()
-                or Category.objects.filter(is_active=True).first()
-            )
-            if default_category is None:
-                messages.error(
-                    request,
-                    "系统中没有可用品类，无法自动建档，请先在品类管理中创建",
-                )
-                return redirect(f"requisitions:{kind}")
-
-            model_number = (apply_obj.custom_model or apply_obj.custom_name)[:100]
-            component, _created = Component.objects.get_or_create(
-                model_number=model_number,
-                manufacturer="",
-                defaults={
-                    "name": apply_obj.custom_name[:200],
-                    "category": default_category,
-                    "stock_quantity": 0,
-                    "is_active": True,
-                    "created_by": request.user,
-                },
-            )
-            apply_obj.component = component
-            apply_obj.save(update_fields=["component"])
-
-        locked = Component.objects.select_for_update().get(pk=apply_obj.component_id)
-
-        if action == "approve":
-            if kind == "inbound":
-                delta = apply_obj.quantity
-                record_type = StockRecord.RecordType.IN
-            elif kind == "outbound":
-                delta = -apply_obj.quantity
-                record_type = StockRecord.RecordType.OUT
-            else:  # damage
-                delta = -apply_obj.quantity
-                record_type = StockRecord.RecordType.ADJUST
-
-            quantity_after = locked.stock_quantity + delta
-            if quantity_after < 0:
-                messages.error(
-                    request,
-                    f"库存不足：当前 {locked.stock_quantity} {locked.unit}，"
-                    f"本次需要 {-delta} {locked.unit}",
-                )
-                return redirect(f"requisitions:{kind}")
-
-            StockRecord.objects.create(
-                component=locked,
-                record_type=record_type,
-                quantity=delta,
-                quantity_after=quantity_after,
-                unit_price=locked.reference_price,
-                batch_number=locked.batch_number,
-                storage_location=locked.storage_location,
-                source_type=f"{kind}_apply",
-                source_id=apply_obj.pk,
-                remark=f"{TITLE_MAP[kind]} {_display_no(apply_obj)} 审批通过"
-                       + (f"：{note}" if note else ""),
-                operator=request.user,
-            )
-            locked.stock_quantity = quantity_after
-            locked.save(update_fields=["stock_quantity", "updated_at"])
-            apply_obj.status = ApplyStatus.APPROVED
-        elif action == "reject":
-            apply_obj.status = ApplyStatus.REJECTED
-        else:
-            messages.error(request, "无效操作")
-            return redirect(f"requisitions:{kind}")
-
-        apply_obj.reviewer = request.user
-        apply_obj.review_note = note
-        apply_obj.reviewed_at = timezone.now()
-        apply_obj.save(update_fields=[
-            "status", "reviewer", "review_note", "reviewed_at",
-        ])
+    try:
+        review_apply_service(apply_obj, kind, request.user, action, note)
+    except ApplyError as exc:
+        messages.error(request, exc.message)
+        return redirect(f"requisitions:{kind}")
 
     messages.success(request, f"{_display_no(apply_obj)} 审批完成")
     return redirect(f"requisitions:{kind}")

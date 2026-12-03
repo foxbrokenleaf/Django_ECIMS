@@ -1,0 +1,505 @@
+"""API：品类、元件与库存相关接口。"""
+
+import json
+import uuid
+
+from django.core.paginator import Paginator
+from django.db import IntegrityError
+from django.db.models import F
+from django.views.decorators.csrf import csrf_exempt
+
+from components.forms import ComponentForm, StockAdjustForm
+from components.models import (
+    Category,
+    Component,
+    category_subtree_ids,
+    component_keyword_q,
+)
+from components.services import (
+    InsufficientStock,
+    create_component_from_form,
+    register_stock_movement,
+)
+
+from .auth import api_auth_required
+from .serializers import (
+    category_payload,
+    component_payload,
+    stock_record_payload,
+)
+from .utils import (
+    api_methods,
+    error_response,
+    forbidden_response,
+    json_response,
+    paginated,
+    parse_body,
+    requested_page_size,
+    validation_error_response,
+)
+
+COMPONENT_WRITE_FIELDS = (
+    "name", "model_number", "category", "manufacturer", "description",
+    "package", "mount_type", "value", "tolerance",
+    "voltage_rating", "power_rating", "extra_specs",
+    "safety_stock", "unit", "storage_location", "batch_number",
+    "reference_price", "supplier", "is_active",
+)
+
+
+# ------------------------------------------------------------------ 通用
+
+
+def _get_component(pk):
+    return (
+        Component.objects.select_related("category", "created_by")
+        .filter(pk=pk)
+        .first()
+    )
+
+
+def _get_category(pk):
+    return Category.objects.select_related("parent").filter(pk=pk).first()
+
+
+def _truthy(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "on", "yes")
+    return bool(value)
+
+
+def _component_form_data(request, instance=None):
+    """把 JSON/表单请求转成 ComponentForm 需要的数据。
+
+    - 新增：未提供的可选字段用默认值补齐；
+    - 编辑：先取当前值，再用请求里的字段覆盖，避免 PATCH 把未提交字段清空。
+    """
+    payload = parse_body(request)
+    if payload is None:
+        return None
+
+    if instance is not None:
+        data = {
+            "name": instance.name,
+            "model_number": instance.model_number,
+            "category": instance.category_id or "",
+            "manufacturer": instance.manufacturer,
+            "description": instance.description,
+            "package": instance.package,
+            "mount_type": instance.mount_type,
+            "value": instance.value,
+            "tolerance": instance.tolerance,
+            "voltage_rating": instance.voltage_rating,
+            "power_rating": instance.power_rating,
+            "extra_specs": json.dumps(
+                instance.extra_specs or {}, ensure_ascii=False,
+            ),
+            "safety_stock": instance.safety_stock,
+            "unit": instance.unit,
+            "storage_location": instance.storage_location,
+            "batch_number": instance.batch_number,
+            "reference_price": str(instance.reference_price),
+            "supplier": instance.supplier,
+            "is_active": instance.is_active,
+        }
+    else:
+        data = {
+            "uid": "",
+            "name": "",
+            "model_number": "",
+            "category": "",
+            "manufacturer": "",
+            "description": "",
+            "package": "",
+            "mount_type": Component.MountType.SMD,
+            "value": "",
+            "tolerance": "",
+            "voltage_rating": "",
+            "power_rating": "",
+            "extra_specs": "{}",
+            "safety_stock": 0,
+            "unit": "个",
+            "storage_location": "",
+            "batch_number": "",
+            "reference_price": "0.0000",
+            "supplier": "",
+            "is_active": True,
+            "initial_stock": 0,
+        }
+
+    for field in COMPONENT_WRITE_FIELDS:
+        if field in payload:
+            data[field] = payload[field]
+
+    if instance is None and "initial_stock" in payload:
+        data["initial_stock"] = payload["initial_stock"]
+    if instance is None and "uid" in payload:
+        data["uid"] = payload.get("uid") or ""
+
+    if not isinstance(data.get("extra_specs"), str):
+        data["extra_specs"] = json.dumps(
+            data.get("extra_specs") or {}, ensure_ascii=False,
+        )
+    data["is_active"] = "on" if _truthy(data.get("is_active")) else ""
+
+    return data
+
+
+# ------------------------------------------------------------------ 品类
+
+
+@csrf_exempt
+@api_methods(["GET"])
+@api_auth_required
+def category_list(request):
+    """启用中的品类列表（扁平结构，含 parent_id 与 full_path）。"""
+    qs = Category.objects.filter(is_active=True)
+    keyword = (request.GET.get("q") or "").strip()
+    if keyword:
+        qs = qs.filter(name__icontains=keyword)
+
+    results = [category_payload(category) for category in qs]
+    return json_response({"count": len(results), "results": results})
+
+
+@csrf_exempt
+@api_methods(["GET"])
+@api_auth_required
+def category_detail(request, pk):
+    category = _get_category(pk)
+    if category is None:
+        return error_response("品类不存在。", 404, "not_found")
+
+    payload = category_payload(category)
+    payload["children"] = [
+        category_payload(child)
+        for child in category.children.filter(is_active=True)
+    ]
+    payload["components"] = [
+        component_payload(component, request=request)
+        for component in category.components.filter(is_active=True)[:20]
+    ]
+    return json_response(payload)
+
+
+@csrf_exempt
+@api_methods(["POST"])
+@api_auth_required
+def category_create(request):
+    """新增品类（超级用户，与网页端一致）。"""
+    if not request.user.is_superuser:
+        return forbidden_response("只有超级用户可以新增品类。")
+
+    payload = parse_body(request)
+    if payload is None:
+        return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
+
+    name = (payload.get("name") or "").strip()
+    if not name:
+        return error_response("品类名称不能为空。", 400, "validation_error")
+
+    code = (payload.get("code") or "").strip()
+    parent = _resolve_parent(payload.get("parent"), category=None)
+    if parent is _INVALID:
+        return error_response("上级品类不存在。", 400, "invalid_parent")
+    if not _code_available(code):
+        return error_response("品类编码已存在。", 400, "duplicate_code")
+
+    try:
+        category = Category.objects.create(
+            name=name,
+            code=code,
+            parent=parent,
+            description=(payload.get("description") or ""),
+        )
+    except IntegrityError:
+        return error_response("品类名称或编码已存在。", 400, "duplicate_category")
+
+    return json_response(category_payload(category), status=201)
+
+
+@csrf_exempt
+@api_methods(["POST", "PUT", "PATCH"])
+@api_auth_required
+def category_edit(request, pk):
+    """编辑品类（支持部分字段）。"""
+    category = _get_category(pk)
+    if category is None:
+        return error_response("品类不存在。", 404, "not_found")
+
+    payload = parse_body(request)
+    if payload is None:
+        return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
+
+    if "name" in payload:
+        name = (payload.get("name") or "").strip()
+        if not name:
+            return error_response("品类名称不能为空。", 400, "validation_error")
+        category.name = name
+
+    if "code" in payload:
+        code = (payload.get("code") or "").strip()
+        if not _code_available(code, exclude_pk=category.pk):
+            return error_response("品类编码已存在。", 400, "duplicate_code")
+        category.code = code
+
+    if "description" in payload:
+        category.description = payload.get("description") or ""
+
+    if "parent" in payload:
+        parent = _resolve_parent(payload.get("parent"), category=category)
+        if parent is _INVALID:
+            return error_response(
+                "上级品类不存在或会形成循环。", 400, "invalid_parent",
+            )
+        category.parent = parent
+
+    try:
+        category.save()
+    except IntegrityError:
+        return error_response("品类名称或编码已存在。", 400, "duplicate_category")
+
+    return json_response(category_payload(category))
+
+
+@csrf_exempt
+@api_methods(["POST", "DELETE"])
+@api_auth_required
+def category_delete(request, pk):
+    """停用品类（软删除）。"""
+    category = _get_category(pk)
+    if category is None:
+        return error_response("品类不存在。", 404, "not_found")
+
+    category.is_active = False
+    category.save(update_fields=["is_active"])
+    return json_response({
+        "detail": "品类已停用。",
+        "category": category_payload(category),
+    })
+
+
+_INVALID = object()
+
+
+def _resolve_parent(value, category):
+    """解析 parent 字段：空值表示顶层；非法或循环返回 _INVALID。"""
+    if value in (None, "", 0):
+        return None
+    try:
+        parent_id = int(value)
+    except (TypeError, ValueError):
+        return _INVALID
+
+    if category is not None:
+        # 不能把自己或自己的子孙设为上级
+        if parent_id in category_subtree_ids(category.pk):
+            return _INVALID
+    parent = Category.objects.filter(pk=parent_id).first()
+    return parent if parent is not None else _INVALID
+
+
+def _code_available(code, exclude_pk=None):
+    """品类编码唯一性预检（空编码同样只能存在一个）。"""
+    qs = Category.objects.filter(code=code)
+    if exclude_pk is not None:
+        qs = qs.exclude(pk=exclude_pk)
+    return not qs.exists()
+
+
+# ------------------------------------------------------------------ 元件
+
+
+@csrf_exempt
+@api_methods(["GET"])
+@api_auth_required
+def component_list(request):
+    """元件列表：支持关键词（含 UUID）、品类树、安装方式、低库存筛选。"""
+    qs = Component.objects.select_related(
+        "category", "category__parent", "category__parent__parent",
+    ).filter(is_active=True)
+
+    keyword = (request.GET.get("q") or "").strip()
+    if keyword:
+        qs = qs.filter(component_keyword_q(keyword))
+
+    category_id = (request.GET.get("category") or "").strip()
+    if category_id.isdigit():
+        qs = qs.filter(category_id__in=category_subtree_ids(int(category_id)))
+
+    mount_type = (request.GET.get("mount_type") or "").strip()
+    if mount_type in Component.MountType.values:
+        qs = qs.filter(mount_type=mount_type)
+
+    if request.GET.get("low_stock") == "1":
+        qs = qs.filter(stock_quantity__lte=F("safety_stock"))
+    if request.GET.get("has_stock") == "1":
+        qs = qs.filter(stock_quantity__gt=0)
+
+    paginator = Paginator(qs, requested_page_size(request))
+    page_obj = paginator.get_page(request.GET.get("page"))
+    return json_response(paginated(
+        paginator,
+        page_obj,
+        [component_payload(item, request=request) for item in page_obj],
+    ))
+
+
+@csrf_exempt
+@api_methods(["POST"])
+@api_auth_required
+def component_create(request):
+    """新增元件（超级用户，与网页端一致）；支持 JSON 或 multipart 上传附件。"""
+    if not request.user.is_superuser:
+        return forbidden_response("只有超级用户可以新增元件。")
+
+    data = _component_form_data(request)
+    if data is None:
+        return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
+
+    form = ComponentForm(data, request.FILES or None)
+    if not form.is_valid():
+        return validation_error_response(form)
+
+    component = create_component_from_form(form, request.user)
+    return json_response(
+        component_payload(component, request=request, include_records=True),
+        status=201,
+    )
+
+
+@csrf_exempt
+@api_methods(["GET"])
+@api_auth_required
+def component_detail(request, pk):
+    """元件详情：包含最近 20 条库存流水。"""
+    component = _get_component(pk)
+    if component is None:
+        return error_response("元件不存在。", 404, "not_found")
+    return json_response(component_payload(
+        component, request=request, include_records=True,
+    ))
+
+
+@csrf_exempt
+@api_methods(["POST", "PUT", "PATCH"])
+@api_auth_required
+def component_edit(request, pk):
+    """编辑元件；未提交的字段保持原值。"""
+    component = _get_component(pk)
+    if component is None:
+        return error_response("元件不存在。", 404, "not_found")
+
+    data = _component_form_data(request, instance=component)
+    if data is None:
+        return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
+
+    form = ComponentForm(data, request.FILES or None, instance=component)
+    if not form.is_valid():
+        return validation_error_response(form)
+
+    form.save()
+    component.refresh_from_db()
+    return json_response(component_payload(
+        component, request=request, include_records=True,
+    ))
+
+
+@csrf_exempt
+@api_methods(["POST", "DELETE"])
+@api_auth_required
+def component_delete(request, pk):
+    """停用元件（软删除，历史流水保留）。"""
+    component = _get_component(pk)
+    if component is None:
+        return error_response("元件不存在。", 404, "not_found")
+
+    component.is_active = False
+    component.save(update_fields=["is_active", "updated_at"])
+    return json_response({
+        "detail": "元件已停用，历史流水已保留。",
+        "component": component_payload(component, request=request),
+    })
+
+
+@csrf_exempt
+@api_methods(["GET"])
+@api_auth_required
+def component_by_uid(request, uid):
+    """按 UUID 查询元件，供手机扫标签二维码后直接调用。"""
+    try:
+        uid = uuid.UUID(uid)
+    except (AttributeError, TypeError, ValueError):
+        return error_response("UID 格式不正确，应为标准 UUID。", 400, "invalid_uid")
+
+    component = (
+        Component.objects.select_related("category", "created_by")
+        .filter(uid=uid)
+        .first()
+    )
+    if component is None:
+        return error_response("元件不存在。", 404, "not_found")
+    return json_response(component_payload(
+        component, request=request, include_records=True,
+    ))
+
+
+@csrf_exempt
+@api_methods(["GET"])
+@api_auth_required
+def component_stock_records(request, pk):
+    """元件库存流水，分页返回。"""
+    component = _get_component(pk)
+    if component is None:
+        return error_response("元件不存在。", 404, "not_found")
+
+    qs = component.stock_records.select_related("operator")
+    paginator = Paginator(qs, requested_page_size(request))
+    page_obj = paginator.get_page(request.GET.get("page"))
+    return json_response(paginated(
+        paginator, page_obj,
+        [stock_record_payload(record) for record in page_obj],
+    ))
+
+
+@csrf_exempt
+@api_methods(["POST"])
+@api_auth_required
+def component_stock(request, pk):
+    """登记一笔出入库/盘点流水（与网页端规则一致）。"""
+    component = _get_component(pk)
+    if component is None:
+        return error_response("元件不存在。", 404, "not_found")
+
+    data = parse_body(request)
+    if data is None:
+        return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
+
+    form = StockAdjustForm(data=data, component=component)
+    if not form.is_valid():
+        return validation_error_response(form)
+
+    try:
+        record, locked = register_stock_movement(
+            component,
+            record_type=form.cleaned_data["record_type"],
+            signed_quantity=form.signed_quantity(),
+            unit_price=form.cleaned_data.get("unit_price") or 0,
+            batch_number=form.cleaned_data.get("batch_number", ""),
+            storage_location=form.cleaned_data.get("storage_location", ""),
+            remark=form.cleaned_data.get("remark", ""),
+            operator=request.user,
+        )
+    except InsufficientStock as exc:
+        return json_response({
+            "detail": str(exc),
+            "code": "insufficient_stock",
+            "stock_quantity": exc.component.stock_quantity,
+            "delta": exc.delta,
+        }, status=400)
+
+    return json_response({
+        "detail": "库存变动已登记。",
+        "component": component_payload(locked, request=request),
+        "record": stock_record_payload(record),
+    }, status=201)

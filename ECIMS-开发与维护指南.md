@@ -2,7 +2,7 @@
 
 > 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
 > 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
-> 最后更新：2026-12-02
+> 最后更新：2026-12-03
 >
 > 本文档面向后续维护者，说明项目结构、请求链路、数据模型与权限，
 > 并给出「新增功能模块」「修改已有模块」的可复制步骤。
@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 26 秒，185 个用例）
+# 跑全部测试（约 46 秒，225 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -109,16 +109,22 @@ Django_ECIMS/
 │   │   └── tests.py
 │   ├── requisitions/             # 入库申请 / 使用申请 / 报损申请
 │   │   ├── models.py  forms.py  views.py  urls.py  admin.py  tests.py
+│   │   ├── services.py           # 申请提交/审批服务（网页与 API 共用）
 │   │   └── jinja2/requisitions/*.html
 │   ├── labels/                   # 标签模板、打印、扫码、Excel 导出
 │   │   ├── models.py  forms.py  views.py  urls.py  admin.py
 │   │   ├── services.py           # 版面计算 + dtpweb 打印封装
+│   │   ├── queries.py            # 元件/打印记录筛选（网页与 API 共用）
 │   │   ├── exports.py            # openpyxl 导出
 │   │   ├── tests.py
 │   │   └── jinja2/labels/*.html
 │   └── api/                      # 移动端 JSON API（/api/v1/）
 │       ├── models.py             # ApiToken 访问令牌
 │       ├── auth.py               # Bearer Token 校验
+│       ├── utils.py              # JSON/分页/错误响应工具
+│       ├── component_views.py    # 品类、元件、库存接口
+│       ├── requisition_views.py  # 申请单接口
+│       ├── label_views.py        # 标签模板/打印/导出接口
 │       ├── serializers.py        # JSON 输出结构
 │       ├── views.py  urls.py
 │       ├── migrations/
@@ -136,7 +142,7 @@ Django_ECIMS/
 | `components` | 品类树、元件档案、库存流水；**全站基模板与 Jinja2 助手也放在这里** | `/components/` |
 | `requisitions` | 入库申请、使用申请、报损申请的提交与审批 | `/requisitions/inbound/` 等 |
 | `labels` | 标签模板维护、预览、批量打印、扫码查询、Excel 导出 | `/labels/` |
-| `api` | 移动端 JSON API：Token 登录、品类/元件查询、扫码、库存流水、出入库 | `/api/v1/` |
+| `api` | 移动端 JSON API：登录、用户、品类/元件 CRUD、申请审批、标签打印/导出、库存流水 | `/api/v1/` |
 
 > 新增应用时不要忘记在 `ECIMS/settings.py` 的 `INSTALLED_APPS` 中注册，
 > 模板放进 `<app>/jinja2/<app>/` 目录（详见第 8 章）。
@@ -335,12 +341,37 @@ Authorization: Bearer <token>
 | POST | `/api/v1/auth/login/` | 登录换取 token |
 | POST | `/api/v1/auth/logout/` | 吊销当前 token |
 | GET | `/api/v1/auth/me/` | 当前用户 |
+| GET | `/api/v1/dashboard/` | 个人中心概览 |
+| GET/POST | `/api/v1/users/` | 用户列表 / 创建普通用户（超级用户） |
+| POST | `/api/v1/users/superuser/` | 创建超级用户（超级用户） |
 | GET | `/api/v1/categories/` | 品类列表 |
+| POST | `/api/v1/categories/create/` | 新增品类 |
+| GET | `/api/v1/categories/<id>/` | 品类详情（子类 + 元件） |
+| PUT/PATCH/POST | `/api/v1/categories/<id>/edit/` | 编辑品类 |
+| POST/DELETE | `/api/v1/categories/<id>/delete/` | 停用品类 |
 | GET | `/api/v1/components/` | 元件列表/搜索（支持 UUID） |
+| POST | `/api/v1/components/create/` | 新增元件（含初始入库/附件） |
 | GET | `/api/v1/components/<id>/` | 元件详情 + 最近流水 |
+| PUT/PATCH/POST | `/api/v1/components/<id>/edit/` | 编辑元件 |
+| POST/DELETE | `/api/v1/components/<id>/delete/` | 停用元件 |
 | GET | `/api/v1/components/uid/<uuid>/` | 按 UUID 查询（扫码） |
 | GET | `/api/v1/components/<id>/stock-records/` | 库存流水分页 |
 | POST | `/api/v1/components/<id>/stock/` | 登记出入库/盘点 |
+| GET/POST | `/api/v1/requisitions/<kind>/` | 申请列表 / 提交申请 |
+| GET | `/api/v1/requisitions/<kind>/<id>/` | 申请详情 |
+| POST | `/api/v1/requisitions/<kind>/<id>/cancel/` | 取消自己的待审批申请 |
+| POST | `/api/v1/requisitions/<kind>/<id>/review/` | 审批通过/驳回 |
+| GET | `/api/v1/labels/printers/` | 打印机检测 |
+| GET | `/api/v1/labels/templates/` | 模板列表 |
+| POST | `/api/v1/labels/templates/create/` | 新增模板 |
+| GET | `/api/v1/labels/templates/<id>/` | 模板详情 |
+| PUT/PATCH/POST | `/api/v1/labels/templates/<id>/edit/` | 编辑模板 |
+| POST | `/api/v1/labels/templates/<id>/toggle/` | 启用/停用模板 |
+| POST | `/api/v1/labels/print/` | 提交标签打印 |
+| GET | `/api/v1/labels/history/` | 打印记录 |
+| GET | `/api/v1/labels/export/components/` | 导出元件清单 xlsx |
+| GET | `/api/v1/labels/history/export/` | 导出打印记录 xlsx |
+| GET | `/api/v1/components/<id>/label-preview/` | 标签预览数据 |
 
 完整的请求/响应示例、错误码和移动端接入建议见
 [ECIMS-移动端API文档.md](ECIMS-移动端API文档.md)，实现思路见第 13 章。
@@ -1324,7 +1355,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**185 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**225 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1333,7 +1364,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 | `components/tests.py` | Jinja2 助手、品类/元件页面、筛选、增改停用、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出、扫码 |
-| `api/tests.py` | Token 认证、元件查询/扫码、品类、库存流水、出入库接口 |
+| `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签打印/导出、出入库接口 |
 | `accounts/tests.py` | 登录/退出/权限 |
 
 ### 10.3 写测试的常用套路
@@ -1460,13 +1491,16 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 ### 13.1 已有能力
 
 项目内置 `/api/v1/` JSON API，**不依赖 DRF / JWT 等额外包**，用 Django
-原生 `JsonResponse` + Token 实现，适合直接给 Android/iOS/小程序使用：
+原生 `JsonResponse` + Token 实现，能力与网页端对齐：
 
-- Token 登录 / 退出 / 当前用户；
-- 品类列表；
-- 元件列表与搜索（复用 `component_keyword_q`，支持 UUID）、详情、
-  按 UUID 查询（扫码）、库存流水；
-- 出入库/盘点登记（复用 `StockAdjustForm` 与 `register_stock_movement`）。
+- Token 登录 / 退出 / 当前用户 / 个人中心概览；
+- 用户列表、创建普通用户/超级用户（超级用户）；
+- 品类 CRUD（列表、详情、新增、编辑、停用）；
+- 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、停用、初始入库）；
+- 库存流水与出入库/盘点登记；
+- 入库、使用、报损申请：列表、提交、详情、取消、审批；
+- 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
+- 元件清单与打印记录的 Excel 导出（xlsx）。
 
 30 秒试一下：
 
@@ -1488,12 +1522,18 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | --- | --- |
 | `api/models.py` | `ApiToken`：只存 SHA-256 摘要，支持过期时间 |
 | `api/auth.py` | 解析 `Authorization: Bearer`，校验用户/过期，注入 `request.user` |
-| `api/views.py` | 接口实现、JSON 解析、分页、错误码 |
-| `api/serializers.py` | 元件/品类/流水/用户的 JSON 结构 |
+| `api/utils.py` | JSON 响应、请求解析、分页、405/403 等通用工具 |
+| `api/views.py` | 认证、用户、个人中心、接口索引 |
+| `api/component_views.py` | 品类、元件 CRUD、扫码、库存流水/出入库 |
+| `api/requisition_views.py` | 入库/使用/报损申请的列表、提交、取消、审批 |
+| `api/label_views.py` | 标签模板、打印机、打印、预览、历史、Excel 导出 |
+| `api/serializers.py` | 元件/品类/流水/申请/标签/用户的 JSON 结构 |
 | `api/urls.py` | `/api/v1/` 路由 |
 | `api/admin.py` | 令牌后台（只读，删除即吊销） |
-| `api/tests.py` | 37 个接口测试 |
-| `components/services.py` | 库存变动服务（网页与 API 共用） |
+| `api/tests.py` | 77 个接口测试 |
+| `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
+| `requisitions/services.py` | 申请提交与审批服务（网页与 API 共用） |
+| `labels/queries.py` | 标签页元件/打印记录筛选（网页与 API 共用） |
 | `settings.py` | `INSTALLED_APPS`、`API_TOKEN_TTL_DAYS`（默认 30 天） |
 | `ECIMS/urls.py` | 挂载 `path("api/v1/", include("api.urls"))` |
 
@@ -1505,12 +1545,14 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 - **响应**：分页列表统一 `{count, page, pages, page_size, results}`；
   错误统一 `{detail, code}`，校验错误多带 `errors`；
 - **时间/价格**：时间用服务器本地时间（`USE_TZ=False`），价格用字符串；
-- **权限**：查询与出入库要求登录，与网页端一致；令牌过期/用户停用返回 401；
+- **权限**：查询与出入库要求登录；新增元件/品类、用户管理、模板维护要求
+  超级用户；审批要求 `is_staff` 或超级用户，与网页端一致；令牌过期/用户停用返回 401；
 - **版本**：所有接口挂在 `/api/v1/`，不兼容改动另开 `/api/v2/`。
 
 ### 13.4 部署与联调注意事项
 
-- 手机访问时 `runserver 0.0.0.0:8000`，并把电脑 IP 加入 `ALLOWED_HOSTS`；
+- 手机访问时 `runserver 0.0.0.0:8000`；项目已用 `django-allow-cidr`
+  放行 `192.168.0.0/16`，其它网段改 `ALLOWED_CIDR_NETS` 或 `ALLOWED_HOSTS`；
 - 生产环境必须 HTTPS、`DEBUG=False`、使用 Waitress/Gunicorn 等服务器；
 - 原生 App 不需要 CORS；WebView/H5/小程序直连需要 `django-cors-headers`；
 - SQLite 适合小团队，多端高并发写入建议迁移到 PostgreSQL/MySQL；
@@ -1518,11 +1560,12 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 
 ### 13.5 扩展接口
 
-新增接口的标准流程（以申请单为例）见
-[ECIMS-移动端API文档.md](ECIMS-移动端API文档.md) 第 11 章，核心是：
+新增接口的标准流程（以库存预警列表为例）见
+[ECIMS-移动端API文档.md](ECIMS-移动端API文档.md) 第 12 章，核心是：
 
 1. `api/serializers.py` 加输出函数；
-2. `api/views.py` 加视图，套 `@csrf_exempt` + `@_api_methods` +
+2. 对应的 `api/component_views.py` / `requisition_views.py` /
+   `label_views.py` 加视图，套 `@csrf_exempt` + `@api_methods` +
    `@api_auth_required`；
 3. `api/urls.py` 加路由；
 4. `api/tests.py` 加测试；
