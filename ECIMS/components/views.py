@@ -3,7 +3,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import F
+from django.db.models import Count, F, Q
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -48,6 +48,67 @@ def category_list(request):
 
 
 @login_required
+def category_tree(request):
+    """品类树：一次展示完整层级，并提供增删改入口。"""
+    categories = list(
+        Category.objects.filter(is_active=True)
+        .select_related("parent")
+        .annotate(
+            component_count=Count(
+                "components",
+                filter=Q(components__is_active=True),
+            ),
+        )
+        .order_by("name")
+    )
+
+    children_map = {}
+    for category in categories:
+        children_map.setdefault(category.parent_id, []).append(category)
+
+    def build_node(category, ancestors):
+        if category.pk in ancestors:
+            return None
+        node = {
+            "category": category,
+            "component_count": category.component_count,
+            "children": [],
+        }
+        for child in children_map.get(category.pk, []):
+            child_node = build_node(child, ancestors | {category.pk})
+            if child_node is not None:
+                node["children"].append(child_node)
+        return node
+
+    roots = [
+        build_node(category, frozenset())
+        for category in children_map.get(None, [])
+    ]
+    roots = [node for node in roots if node is not None]
+
+    # 兼容历史脏数据：父品类已停用/不存在时，把节点作为根展示
+    shown_ids = set()
+
+    def mark(nodes):
+        for node in nodes:
+            shown_ids.add(node["category"].pk)
+            mark(node["children"])
+
+    mark(roots)
+    for category in categories:
+        if category.pk not in shown_ids:
+            node = build_node(category, frozenset())
+            if node is not None:
+                roots.append(node)
+                mark([node])
+
+    return render(request, "components/category_tree.html", {
+        "roots": roots,
+        "total_count": len(categories),
+    })
+
+
+@login_required
 def category_detail(request, pk):
     category = get_object_or_404(Category, pk=pk)
     return render(request, "components/category_detail.html", {
@@ -63,21 +124,22 @@ def category_create(request):
     if not request.user.is_superuser:
         raise PermissionDenied("只有超级用户可以新增品类。")
 
+    parent_id = request.POST.get("parent") or request.GET.get("parent") or ""
     if request.method == "POST":
         name = request.POST.get("name")
-        parent_id = request.POST.get("parent") or None
         description = request.POST.get("description", "")
         if not name:
             messages.error(request, "品类名称不能为空")
         else:
             Category.objects.create(
                 name=name,
-                parent_id=parent_id, description=description,
+                parent_id=parent_id or None, description=description,
             )
             messages.success(request, f"品类「{name}」创建成功")
             return redirect("components:category_list")
     return render(request, "components/category_form.html", {
         "parents": Category.objects.filter(is_active=True),
+        "selected_parent": str(parent_id or ""),
         "action": "create",
     })
 
@@ -138,12 +200,30 @@ def category_bulk_create(request):
 def category_edit(request, pk):
     category = get_object_or_404(Category, pk=pk)
     if request.method == "POST":
-        category.name = request.POST.get("name", category.name)
-        category.description = request.POST.get("description", category.description)
+        name = request.POST.get("name", category.name)
         parent_id = request.POST.get("parent") or None
-        if parent_id and int(parent_id) != category.pk:
+        if parent_id:
+            if not str(parent_id).isdigit():
+                messages.error(request, "上级品类参数不正确。")
+                return render(request, "components/category_form.html", {
+                    "category": category,
+                    "parents": Category.objects.exclude(pk=pk).filter(is_active=True),
+                    "action": "edit",
+                })
+            parent_id = int(parent_id)
+            if parent_id == category.pk or parent_id in category_subtree_ids(category.pk):
+                messages.error(request, "上级品类不能是自身或自己的子品类。")
+                return render(request, "components/category_form.html", {
+                    "category": category,
+                    "parents": Category.objects.exclude(pk=pk).filter(is_active=True),
+                    "action": "edit",
+                })
+
+        category.name = name
+        category.description = request.POST.get("description", category.description)
+        if parent_id:
             category.parent_id = parent_id
-        elif not parent_id:
+        else:
             category.parent_id = None
         category.save()
         messages.success(request, "更新成功")

@@ -948,12 +948,15 @@ Authorization: Bearer <token>
 
 | 接口 | 内容 |
 | --- | --- |
-| `GET /api/v1/labels/export/components/` | 元件标签清单（当前筛选条件，不受分页限制） |
+| `GET /api/v1/labels/export/components/` | 元件标签清单（支持 `ids`、时间筛选，不受分页限制） |
 | `GET /api/v1/labels/history/export/` | 打印记录（当前筛选条件） |
 
 - 支持 `?layout=dual` 导出双联表；
+- `GET /api/v1/labels/export/components/?ids=1,2,3` 只导出指定元件；
 - 支持与网页相同的筛选参数（`q`、`category`、`mount_type`、
-  `low_stock`、`has_stock`、`status`）；
+  `low_stock`、`has_stock`、`updated_from`、`updated_to`、`status`）；
+- 元件导出列包含 `品类`（完整路径）、`末端品类名`、`描述`；
+- `updated_from` / `updated_to` 按 `updated_at` 的日期过滤（`YYYY-MM-DD`）。
 - 返回二进制 `xlsx`，`Content-Type` 为
   `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`；
 - 移动端下载时同样要带 `Authorization` 头，并保存

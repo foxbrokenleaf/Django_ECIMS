@@ -395,6 +395,15 @@ class CategoryFormViewTests(TestCase):
         self.assertNotContains(response, 'name="code"')
         self.assertContains(response, "自动生成")
 
+    def test_create_page_prefills_parent_from_query(self):
+        self.client.force_login(self.superuser)
+        response = self.client.get(
+            reverse("components:category_create"), {"parent": self.category.pk},
+        )
+        self.assertContains(
+            response, f'value="{self.category.pk}" selected',
+        )
+
     def test_create_category_generates_code(self):
         self.client.force_login(self.superuser)
         response = self.client.post(
@@ -494,6 +503,74 @@ class CategoryFormViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "确认删除")
         self.assertContains(response, "电阻")
+
+
+class CategoryTreeViewTests(TestCase):
+    """品类树：嵌套展示与树内增删改入口。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = get_user_model().objects.create_user(
+            username="tree-user", password="test-pass-123",
+        )
+        cls.superuser = get_user_model().objects.create_superuser(
+            username="tree-root", email="tree@example.com",
+            password="test-pass-123",
+        )
+        cls.root = Category.objects.create(name="无源元件")
+        cls.middle = Category.objects.create(name="二极管", parent=cls.root)
+        cls.leaf = Category.objects.create(name="发光二极管", parent=cls.middle)
+
+    def test_tree_requires_login(self):
+        response = self.client.get(reverse("components:category_tree"))
+        self.assertEqual(response.status_code, 302)
+
+    def test_tree_renders_nested_categories(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("components:category_tree"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "品类树")
+        self.assertContains(response, "无源元件")
+        self.assertContains(response, "二极管")
+        self.assertContains(response, "发光二极管")
+        self.assertContains(response, "无源元件/二极管/发光二极管")
+        self.assertContains(response, reverse("components:category_tree"))
+
+    def test_tree_shows_crud_actions(self):
+        self.client.force_login(self.superuser)
+        response = self.client.get(reverse("components:category_tree"))
+        self.assertContains(
+            response,
+            reverse("components:category_create") + f"?parent={self.root.pk}",
+        )
+        self.assertContains(
+            response, reverse("components:category_edit", args=[self.leaf.pk]),
+        )
+        self.assertContains(
+            response, reverse("components:category_delete", args=[self.leaf.pk]),
+        )
+
+    def test_normal_user_does_not_see_add_child_action(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("components:category_tree"))
+        self.assertNotContains(
+            response,
+            reverse("components:category_create") + f"?parent={self.root.pk}",
+        )
+        self.assertContains(
+            response, reverse("components:category_edit", args=[self.leaf.pk]),
+        )
+
+    def test_edit_rejects_parent_cycle(self):
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("components:category_edit", args=[self.root.pk]),
+            {"name": "无源元件", "parent": self.leaf.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "不能是自身或自己的子品类")
+        self.root.refresh_from_db()
+        self.assertIsNone(self.root.parent_id)
 
 
 class ComponentViewTests(TestCase):

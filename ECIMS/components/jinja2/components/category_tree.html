@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}品类树 · ECIMS{% endblock %}
+
+{% block extra_head %}
+<style>
+    .category-tree, .category-tree ul {
+        list-style: none;
+        margin: 0;
+        padding-left: 1.1rem;
+    }
+    .category-tree { padding-left: 0; }
+    .category-tree > li { margin-bottom: .35rem; }
+    .tree-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+        padding: .55rem .75rem;
+        border: 1px solid #e9ecef;
+        border-radius: .55rem;
+        background: #fff;
+    }
+    .tree-row:hover { background: #f8f9fa; }
+    .tree-children { border-left: 2px dashed #dee2e6; margin-left: .55rem; }
+    .tree-node-name { font-weight: 600; color: #212529; text-decoration: none; }
+    .tree-node-name:hover { color: #0d6efd; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+{% macro render_nodes(nodes) %}
+<ul class="category-tree">
+    {% for node in nodes %}
+    <li>
+        <div class="tree-row">
+            <div class="flex-grow-1 min-width-0">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <i class="bi bi-folder2-open text-warning"></i>
+                    <a href="{{ url('components:category_detail', node.category.pk) }}"
+                       class="tree-node-name">{{ node.category.name }}</a>
+                    {% if node.category.code %}
+                    <code class="small text-primary">{{ node.category.code }}</code>
+                    {% endif %}
+                    <span class="badge bg-light text-dark border">
+                        {{ node.component_count }} 个元件
+                    </span>
+                    {% if node.children %}
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+                        {{ node.children|length }} 个子品类
+                    </span>
+                    {% endif %}
+                </div>
+                <div class="small text-muted mt-1">{{ node.category.full_path }}</div>
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+                {% if user.is_superuser %}
+                <a href="{{ url('components:category_create') }}?parent={{ node.category.pk }}"
+                   class="btn btn-sm btn-light border" title="在此品类下新增子品类">
+                    <i class="bi bi-plus-lg"></i>
+                </a>
+                {% endif %}
+                <a href="{{ url('components:category_edit', node.category.pk) }}"
+                   class="btn btn-sm btn-light border" title="编辑">
+                    <i class="bi bi-pencil"></i>
+                </a>
+                <a href="{{ url('components:category_delete', node.category.pk) }}"
+                   class="btn btn-sm btn-light border text-danger" title="停用">
+                    <i class="bi bi-slash-circle"></i>
+                </a>
+            </div>
+        </div>
+        {% if node.children %}
+        <div class="tree-children">
+            {{ render_nodes(node.children) }}
+        </div>
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-diagram-2 text-primary me-2"></i>品类树
+        </h1>
+        <p class="text-muted small mb-0">
+            共 {{ total_count }} 个启用品类；可直接在树中新增子品类、编辑或停用
+        </p>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url('components:category_list') }}" class="btn btn-light border">
+            <i class="bi bi-list-ul me-1"></i> 列表视图
+        </a>
+        {% if user.is_superuser %}
+        <a href="{{ url('components:category_bulk_create') }}" class="btn btn-light border">
+            <i class="bi bi-plus-square me-1"></i> 批量新增
+        </a>
+        <a href="{{ url('components:category_create') }}" class="btn btn-primary shadow-sm">
+            <i class="bi bi-plus-lg me-1"></i> 新增顶级品类
+        </a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+    <div class="card-header bg-white py-3 fw-semibold">
+        <i class="bi bi-folder-tree text-primary me-2"></i>分类层级
+        <span class="text-muted small ms-2">点击品类名称查看详情</span>
+    </div>
+    <div class="card-body">
+        {% if roots %}
+            {{ render_nodes(roots) }}
+        {% else %}
+            <div class="text-center text-muted py-5">
+                <i class="bi bi-inbox display-4 d-block mb-3 opacity-50"></i>
+                <p class="mb-2">还没有品类数据</p>
+                {% if user.is_superuser %}
+                <a href="{{ url('components:category_create') }}" class="btn btn-sm btn-primary">
+                    <i class="bi bi-plus-lg"></i> 创建第一个品类
+                </a>
+                {% endif %}
+            </div>
+        {% endif %}
+    </div>
+</div>
+
+{% endblock %}

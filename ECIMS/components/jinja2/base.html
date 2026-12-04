@@ -132,9 +132,15 @@
         <aside class="col-md-2 sidebar p-0">
             <ul class="nav flex-column pt-3">
                 <li class="nav-item">
-                    <a class="nav-link {{ nav_active('components:category') }}"
+                    <a class="nav-link {{ nav_active('components:category_list', 'components:category_create', 'components:category_edit', 'components:category_delete', 'components:category_detail', 'components:category_bulk_create') }}"
                        href="{{ url('components:category_list') }}">
                         <i class="bi bi-diagram-3"></i> 品类管理
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {{ nav_active('components:category_tree') }}"
+                       href="{{ url('components:category_tree') }}">
+                        <i class="bi bi-folder-tree"></i> 品类树
                     </a>
                 </li>
                 <li class="nav-item">

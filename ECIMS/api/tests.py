@@ -11,7 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from assistant.services import AIConfigError
 from boms.importers import BOM_HEADERS
@@ -1145,6 +1145,18 @@ class LabelApiTests(ApiTestBase):
         self.assertIn(
             "spreadsheetml", response["Content-Type"],
         )
+
+    def test_export_components_only_selected(self):
+        response = self.client.get(
+            reverse("api:label_export_components"),
+            {"ids": str(self.other_component.pk)},
+            headers=self.auth_headers(self.user_token),
+        )
+        self.assertEqual(response.status_code, 200)
+        sheet = load_workbook(io.BytesIO(response.content)).active
+        rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1], self.other_component.name)
 
     def test_export_requires_auth(self):
         response = self.client.get(reverse("api:label_export_components"))

@@ -392,9 +392,24 @@ def label_preview(request, pk):
 
 
 def _export_components(request):
-    qs, _ = filter_components(request)
+    ids = []
+    for raw in request.GET.getlist("ids"):
+        for value in str(raw).split(","):
+            if value.strip().isdigit():
+                ids.append(int(value.strip()))
+    if ids:
+        order = {pk: index for index, pk in enumerate(ids)}
+        components = sorted(
+            Component.objects.filter(
+                pk__in=ids, is_active=True,
+            ).select_related("category"),
+            key=lambda component: order.get(component.pk, 0),
+        )
+    else:
+        components, _ = filter_components(request)
+
     dual = (request.GET.get("layout") or "").strip() == "dual"
-    workbook = build_component_workbook(qs, dual=dual)
+    workbook = build_component_workbook(components, dual=dual)
     prefix = "元件标签清单-双联" if dual else "元件标签清单"
     return xlsx_response(workbook, export_filename(prefix))
 

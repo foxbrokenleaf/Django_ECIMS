@@ -1,4 +1,4 @@
-# ECIMS 开发与维护指南
+﻿# ECIMS 开发与维护指南
 
 > 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
 > 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 57 秒，277 个用例）
+# 跑全部测试（约 57 秒，288 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -292,6 +292,7 @@ TEMPLATES = [
 | GET/POST | `/components/<int:pk>/delete/` | `components:component_delete` | 登录（硬删除，流水级联删除） |
 | POST | `/components/<int:pk>/stock/` | `components:component_stock` | 登录 |
 | GET | `/components/categories/` | `components:category_list` | 登录 |
+| GET | `/components/categories/tree/` | `components:category_tree` | 登录；树状展示与增删改入口 |
 | GET/POST | `/components/categories/create/` | `components:category_create` | 登录 + **超级用户**（编码自动生成） |
 | GET/POST | `/components/categories/bulk-create/` | `components:category_bulk_create` | 登录 + **超级用户**（批量新增子品类） |
 | GET | `/components/categories/<int:pk>/` | `components:category_detail` | 登录 |
@@ -315,7 +316,7 @@ TEMPLATES = [
 | 方法 | 路径 | 视图名 | 访问要求 |
 | --- | --- | --- | --- |
 | GET | `/labels/` | `labels:home` | 登录 |
-| GET | `/labels/export/components/` | `labels:export_components` | 登录；`?layout=dual` 导出双联 |
+| GET/POST | `/labels/export/components/` | `labels:export_components` | 登录；`layout=dual` 双联，POST 可导出勾选元件 |
 | POST | `/labels/print/` | `labels:print` | 登录 |
 | GET | `/labels/printers/` | `labels:printers` | 登录（返回 JSON） |
 | GET | `/labels/history/` | `labels:history` | 登录（普通用户仅本人记录） |
@@ -1549,6 +1550,29 @@ def generate_category_code():
 - 测试通过 mock `_post_chat`，不会真实联网；
 - 上下文会包含 BOM 缺口；如需增加字段，改 `build_inventory_context()`。
 
+### 9.15 品类树
+
+- 页面：`/components/categories/tree/`，视图 `components:category_tree`；
+- 用 `ECIMS/components/views.py::category_tree()` 组装 `roots`，模板
+  `category_tree.html` 用 Jinja 宏递归渲染；
+- 每个节点可直接新增子品类（超级用户）、编辑、停用；
+- 文件位置：`components/jinja2/components/category_tree.html`；
+- 侧边栏「品类树」和品类列表/详情页都有入口；
+- 编辑品类时会校验上级不能是自身或子品类，避免形成环。
+
+### 9.16 Excel 导出：末端品类、时间筛选、多选
+
+- 导出列定义在 `labels/exports.py::COMPONENT_EXPORT_COLUMNS`：
+  - `品类`：完整路径，如 `无源元件/二极管/插件二极管/发光二极管`；
+  - `末端品类名`：最后的 `发光二极管`；
+  - `描述`：`Component.description`；
+- 元件标签页筛选新增 `updated_from` / `updated_to`（按 `updated_at` 日期）；
+- 「导出 Excel」导出当前筛选全部；「导出所选」通过 POST 的
+  `component` 多选导出当前页勾选的元件；
+- 选中的元件导出不受时间/关键词筛选限制，按勾选顺序输出；
+- 双联导出仍支持 `layout=dual`；
+- 修改导出列时必须同步 `_component_row()`、测试和本文档。
+
 ---
 
 ## 10. 测试与调试
@@ -1571,15 +1595,15 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**277 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**288 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `components/tests.py` | Jinja2 助手、品类/元件页面、筛选、增改删、库存登记、UID 行为 |
+| `components/tests.py` | Jinja2 助手、品类/品类树页面、筛选、增改删、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
-| `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出、扫码 |
+| `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出（时间/多选）、扫码 |
 | `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
 | `assistant/tests.py` | 库存上下文、个人 AI 配置、对话服务（mock）、页面 |
 | `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签、BOM、AI、出入库接口 |
@@ -1719,14 +1743,15 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 
 - Token 登录 / 退出 / 当前用户 / 个人中心概览；
 - 用户列表、创建普通用户/超级用户（超级用户）；
-- 品类 CRUD（列表、详情、新增、编辑、停用，编码自动生成）；
+- 品类 CRUD（列表、树状视图、详情、新增、编辑、停用，编码自动生成）；
 - 批量在指定品类下新增子品类；
 - 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、删除、初始入库）；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
 - 库存流水与出入库/盘点登记；
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；
 - 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
-- 元件清单与打印记录的 Excel 导出（xlsx）；
+- 元件清单与打印记录的 Excel 导出（xlsx，支持时间筛选、勾选元件、双联）；
+- 品类树视图（树内新增子品类、编辑、停用）；
 - BOM 导入（xlsx/csv/XML 自定义映射）、列表、详情、缺口分析与删除；
 - AI 库存分析对话（每个账户独立配置 OpenAI 兼容接口）。
 
@@ -1760,7 +1785,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `api/serializers.py` | 元件/品类/流水/申请/标签/BOM/用户的 JSON 结构 |
 | `api/urls.py` | `/api/v1/` 路由 |
 | `api/admin.py` | 令牌后台（只读，删除即吊销） |
-| `api/tests.py` | 98 个接口测试 |
+| `api/tests.py` | 99 个接口测试 |
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
 | `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
 | `boms/importers.py` | BOM 解析、元件匹配、模板生成 |

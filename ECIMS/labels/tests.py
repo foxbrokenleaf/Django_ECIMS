@@ -752,6 +752,8 @@ class LabelExportTests(TestCase):
         self.assertEqual(headers[0], "序号")
         self.assertIn("元件名称", headers)
         self.assertIn("元件UID", headers)
+        self.assertIn("末端品类名", headers)
+        self.assertIn("描述", headers)
         self.assertEqual(sheet.freeze_panes, "A2")
         self.assertIsNotNone(sheet.auto_filter.ref)
 
@@ -759,17 +761,86 @@ class LabelExportTests(TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], "贴片电阻")
         self.assertEqual(rows[0][2], "RC0603-10K-EXP")
-        self.assertEqual(rows[0][11], "否")
+        self.assertEqual(rows[0][headers.index("末端品类名")], "电阻")
+        self.assertEqual(rows[0][headers.index("库存预警")], "否")
+
+    def test_component_export_has_leaf_category_and_description(self):
+        parent = Category.objects.create(name="无源元件")
+        middle = Category.objects.create(name="二极管", parent=parent)
+        leaf = Category.objects.create(name="发光二极管", parent=middle)
+        component = Component.objects.create(
+            name="发光二极管", model_number="LED-EXP-1", category=leaf,
+            description="红色 0603", stock_quantity=1, safety_stock=1,
+        )
+
+        self.login()
+        response = self.client.get(
+            reverse("labels:export_components"), {"q": "LED-EXP-1"},
+        )
+        sheet = self.load_sheet(response)
+        headers = [cell.value for cell in sheet[1]]
+        row = list(sheet.iter_rows(min_row=2, values_only=True))[0]
+
+        self.assertEqual(
+            row[headers.index("品类")], "无源元件/二极管/发光二极管",
+        )
+        self.assertEqual(row[headers.index("末端品类名")], "发光二极管")
+        self.assertEqual(row[headers.index("描述")], "红色 0603")
+        self.assertEqual(row[headers.index("元件名称")], component.name)
 
     def test_component_export_honours_low_stock_filter(self):
         self.login()
         response = self.client.get(
             reverse("labels:export_components"), {"low_stock": "1"},
         )
+        sheet = self.load_sheet(response)
+        headers = [cell.value for cell in sheet[1]]
+        rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1], "别人的元件")
+        self.assertEqual(rows[0][headers.index("库存预警")], "是")
+
+    def test_component_export_filters_by_updated_date(self):
+        self.login()
+        today = datetime.now().date().isoformat()
+        response = self.client.get(
+            reverse("labels:export_components"),
+            {"q": "RC0603-10K-EXP", "updated_from": today, "updated_to": today},
+        )
+        rows = list(self.load_sheet(response).iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1], "贴片电阻")
+
+        response = self.client.get(
+            reverse("labels:export_components"),
+            {"q": "RC0603-10K-EXP", "updated_from": "2099-01-01"},
+        )
+        rows = list(self.load_sheet(response).iter_rows(min_row=2, values_only=True))
+        self.assertEqual(rows, [])
+
+    def test_component_export_selected_components(self):
+        self.login()
+        response = self.client.post(
+            reverse("labels:export_components"),
+            {
+                "export_selected": "1",
+                "component": [self.other_component.pk],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
         rows = list(self.load_sheet(response).iter_rows(min_row=2, values_only=True))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], "别人的元件")
-        self.assertEqual(rows[0][11], "是")
+
+    def test_component_export_selected_requires_selection(self):
+        self.login()
+        response = self.client.post(
+            reverse("labels:export_components"),
+            {"export_selected": "1"},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "请先勾选需要导出的元件")
 
     def test_component_export_supports_dual_layout(self):
         """双联导出：表头带 _1/_2 后缀，两条元件并排写入同一行。"""
@@ -886,6 +957,9 @@ class LabelExportTests(TestCase):
         home = self.client.get(reverse("labels:home"), {"q": "RC0603"})
         self.assertContains(home, "导出 Excel")
         self.assertContains(home, "导出双联表格")
+        self.assertContains(home, "导出所选")
+        self.assertContains(home, 'name="updated_from"')
+        self.assertContains(home, 'name="updated_to"')
         self.assertContains(home, reverse("labels:export_components"))
         self.assertContains(home, "?q=RC0603")
         self.assertContains(home, "layout=dual")

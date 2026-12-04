@@ -30,6 +30,13 @@
     <div class="d-flex gap-2">
         {% set single_export_query = querystring(page=None, layout=None) %}
         {% set dual_export_query = querystring(page=None, layout='dual') %}
+        <button type="submit" form="printForm" formmethod="post" formnovalidate
+                formaction="{{ url('labels:export_components') }}"
+                name="export_selected" value="1"
+                class="btn btn-outline-success"
+                title="只导出当前页已勾选的元件">
+            <i class="bi bi-check2-square me-1"></i> 导出所选（<span id="exportSelectedCount">0</span>）
+        </button>
         <div class="btn-group">
             <a href="{{ url('labels:export_components') }}{% if single_export_query %}?{{ single_export_query }}{% endif %}"
                class="btn btn-outline-success" title="导出当前筛选条件下的全部元件（单联，不受分页限制）">
@@ -52,6 +59,23 @@
                        title="同一工作表左右各一联，每行并排放置两个元件">
                         <i class="bi bi-file-earmark-spreadsheet me-1"></i> 导出双联表格
                     </a>
+                </li>
+                <li><hr class="dropdown-divider"></li>
+                <li>
+                    <button type="submit" class="dropdown-item" form="printForm"
+                            formmethod="post" formnovalidate
+                            formaction="{{ url('labels:export_components') }}"
+                            name="export_selected" value="1">
+                        <i class="bi bi-check2-square me-1"></i> 导出已勾选（单联）
+                    </button>
+                </li>
+                <li>
+                    <button type="submit" class="dropdown-item" form="printForm"
+                            formmethod="post" formnovalidate
+                            formaction="{{ url('labels:export_components') }}?layout=dual"
+                            name="export_selected" value="1">
+                        <i class="bi bi-check2-square me-1"></i> 导出已勾选（双联）
+                    </button>
                 </li>
             </ul>
         </div>
@@ -127,6 +151,16 @@
                         <label class="form-check-label small" for="filterLowStock">库存预警</label>
                     </div>
                 </div>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="filterUpdatedFrom">更新时间从</label>
+                <input type="date" class="form-control form-control-sm" id="filterUpdatedFrom"
+                       name="updated_from" value="{{ filters.updated_from }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="filterUpdatedTo">至</label>
+                <input type="date" class="form-control form-control-sm" id="filterUpdatedTo"
+                       name="updated_to" value="{{ filters.updated_to }}">
             </div>
             <div class="col-md-2 d-flex gap-2">
                 <button type="submit" class="btn btn-primary btn-sm flex-fill">
@@ -324,12 +358,14 @@
         const checkAll = document.getElementById("checkAll");
         const hint = document.getElementById("selectionHint");
         const alertBox = document.getElementById("selectionAlert");
+        const exportCount = document.getElementById("exportSelectedCount");
         const copies = document.getElementById("id_copies");
         const templateSelect = document.getElementById("id_template");
 
         function updateSelection() {
             const selected = checks.filter((item) => item.checked).length;
             hint.textContent = `已选 ${selected} 个元件`;
+            if (exportCount) exportCount.textContent = selected;
             if (selected > 0) alertBox.classList.add("d-none");
             if (checkAll) {
                 checkAll.checked = checks.length > 0 && selected === checks.length;

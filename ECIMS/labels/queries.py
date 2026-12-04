@@ -1,6 +1,7 @@
 """标签模块的列表筛选逻辑（网页视图与移动端 API 共用）。"""
 
 from django.db.models import F, Q
+from django.utils.dateparse import parse_date
 
 from components.models import (
     Component,
@@ -39,12 +40,23 @@ def filter_components(request):
     if has_stock:
         qs = qs.filter(stock_quantity__gt=0)
 
+    updated_from_raw = (request.GET.get("updated_from") or "").strip()
+    updated_to_raw = (request.GET.get("updated_to") or "").strip()
+    updated_from = parse_date(updated_from_raw)
+    updated_to = parse_date(updated_to_raw)
+    if updated_from:
+        qs = qs.filter(updated_at__date__gte=updated_from)
+    if updated_to:
+        qs = qs.filter(updated_at__date__lte=updated_to)
+
     return qs, {
         "q": keyword,
         "category": category_id,
         "mount_type": mount_type,
         "low_stock": low_stock,
         "has_stock": has_stock,
+        "updated_from": updated_from_raw,
+        "updated_to": updated_to_raw,
     }
 
 

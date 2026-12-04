@@ -81,19 +81,51 @@ def home(request):
 
 def _is_dual_export(request):
     """导出版式参数：``layout=dual`` 时输出双联表，默认输出单联表。"""
-    return (request.GET.get("layout") or "").strip() == "dual"
+    value = request.POST.get("layout") or request.GET.get("layout") or ""
+    return value.strip() == "dual"
+
+
+def _selected_component_ids(request):
+    """读取勾选的元件 ID；支持 POST 的 component[] 与 GET 的 ids=1,2。"""
+    ids = []
+    for value in request.POST.getlist("component"):
+        if str(value).isdigit():
+            ids.append(int(value))
+    for raw in request.GET.getlist("ids"):
+        for value in str(raw).split(","):
+            if value.strip().isdigit():
+                ids.append(int(value.strip()))
+    return list(dict.fromkeys(ids))
 
 
 @login_required
 def export_components(request):
-    """按当前筛选条件导出元件标签清单为 Excel（不受分页限制）。
+    """按当前筛选条件或勾选的元件导出元件标签清单为 Excel。
 
-    通过 ``?layout=dual`` 可导出双联表：同一工作表左右各一联，
-    每行并排放置两个元件（奇数条时右联留空）。
+    - 不传勾选：按当前筛选条件导出全部（不受分页限制）；
+    - 传 ``component`` 多选或 ``ids=1,2``：只导出所选元件；
+    - 通过 ``?layout=dual`` 可导出双联表。
     """
-    qs, _ = _filter_components(request)
+    selected_ids = _selected_component_ids(request)
+    selected_mode = bool(selected_ids) or request.POST.get("export_selected") == "1"
+
+    if selected_mode and not selected_ids:
+        messages.warning(request, "请先勾选需要导出的元件。")
+        return redirect("labels:home")
+
+    if selected_ids:
+        order = {pk: index for index, pk in enumerate(selected_ids)}
+        components = sorted(
+            Component.objects.filter(
+                pk__in=selected_ids, is_active=True,
+            ).select_related("category"),
+            key=lambda component: order.get(component.pk, 0),
+        )
+    else:
+        components, _ = _filter_components(request)
+
     dual = _is_dual_export(request)
-    workbook = build_component_workbook(qs, dual=dual)
+    workbook = build_component_workbook(components, dual=dual)
     prefix = "元件标签清单-双联" if dual else "元件标签清单"
     return xlsx_response(workbook, export_filename(prefix))
 

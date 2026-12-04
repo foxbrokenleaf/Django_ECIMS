@@ -22,7 +22,9 @@
     <select name="parent">
       <option value="">— 无上级 —</option>
       {% for p in parents %}
-        <option value="{{ p.pk }}">{{ p.full_path }}</option>
+        <option value="{{ p.pk }}" {% if selected_parent == p.pk|string %}selected{% endif %}>
+          {{ p.full_path }}
+        </option>
       {% endfor %}
     </select>
   {% endif %}
