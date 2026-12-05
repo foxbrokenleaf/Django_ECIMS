@@ -12,13 +12,31 @@ MAX_BULK_CATEGORIES = 200
 MAX_CATEGORY_PATH_DEPTH = 20
 
 
+def normalize_category_path(path):
+    return "/".join(
+        part.strip() for part in str(path or "").strip().replace("\\", "/").split("/")
+        if part.strip()
+    )
+
+
+def find_category_by_path(path):
+    """按完整路径查找启用品类（不自动创建）。"""
+    normalized = normalize_category_path(path)
+    if not normalized:
+        return None
+    for category in Category.objects.filter(is_active=True):
+        if category.full_path == normalized:
+            return category
+    return None
+
+
 def resolve_category_path(path):
     """按 ``无源元件/二极管/发光二极管`` 查找或创建完整品类路径。
 
     已存在的同名品类会复用；历史软删除的品类会重新启用。
     """
-    raw = str(path or "").strip().replace("\\", "/")
-    parts = [part.strip() for part in raw.split("/") if part.strip()]
+    normalized = normalize_category_path(path)
+    parts = [part for part in normalized.split("/") if part]
     if not parts:
         raise ValueError("请选择或输入品类。")
     if len(parts) > MAX_CATEGORY_PATH_DEPTH:

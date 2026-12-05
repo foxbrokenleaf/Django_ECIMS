@@ -475,8 +475,9 @@ Authorization: Bearer <token>
 
 | 参数 | 说明 |
 | --- | --- |
-| `q` | 名称、型号、参数值、制造商、封装；合法 UUID 精确匹配 |
+| `q` | 名称、型号、参数值、制造商、封装；空格分隔多个词时按逻辑与匹配；合法 UUID 精确匹配 |
 | `category` | 品类 ID；自动包含该品类下所有子孙品类 |
+| `category_path` | 品类完整路径（与 `category` 二选一），如 `无源元件/贴片电阻` |
 | `mount_type` | `SMD` / `THT` / `OTHER` |
 | `low_stock` | 传 `1` 只看库存 ≤ 安全库存 |
 | `has_stock` | 传 `1` 只看库存 > 0 的元件 |
@@ -956,8 +957,9 @@ Authorization: Bearer <token>
 
 - 支持 `?layout=dual` 导出双联表；
 - `GET /api/v1/labels/export/components/?ids=1,2,3` 只导出指定元件；
-- 支持与网页相同的筛选参数（`q`、`category`、`mount_type`、
-  `low_stock`、`has_stock`、`updated_from`、`updated_to`、`status`）；
+- 支持与网页相同的筛选参数（`q`、`category`、`category_path`、
+  `mount_type`、`low_stock`、`has_stock`、`updated_from`、`updated_to`、`status`）；
+- `q` 空格分隔多个词时按逻辑与匹配；
 - 元件导出列包含 `品类`（完整路径）、`末端品类名`、`描述`；
 - `updated_from` / `updated_to` 按 `updated_at` 的日期过滤（`YYYY-MM-DD`）。
 - 返回二进制 `xlsx`，`Content-Type` 为

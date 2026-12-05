@@ -1,0 +1,89 @@
+<div class="position-relative category-filter"
+     data-search-url="{{ url('components:category_search') }}">
+    <input type="hidden" name="category" id="filterCategoryId" value="{{ filters.category }}">
+    <input type="text" name="category_path" id="filterCategoryInput"
+           class="form-control form-control-sm" autocomplete="off"
+           value="{{ filters.category_path }}"
+           placeholder="输入品类名称搜索">
+    <div id="filterCategorySuggestions"
+         class="list-group position-absolute w-100 shadow-sm d-none"
+         style="z-index: 1050; max-height: 260px; overflow-y: auto;"></div>
+</div>
+
+<script>
+(function () {
+    const picker = document.querySelector(".category-filter");
+    if (!picker) return;
+    const input = document.getElementById("filterCategoryInput");
+    const hidden = document.getElementById("filterCategoryId");
+    const box = document.getElementById("filterCategorySuggestions");
+    if (!input || !hidden || !box) return;
+
+    let timer = null;
+
+    function hide() {
+        box.classList.add("d-none");
+        box.innerHTML = "";
+    }
+
+    function choose(item) {
+        input.value = item.full_path;
+        hidden.value = item.id;
+        hide();
+    }
+
+    function render(results) {
+        box.innerHTML = "";
+        results.forEach(function (item) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "list-group-item list-group-item-action";
+            button.textContent = item.full_path;
+            button.addEventListener("click", function () { choose(item); });
+            box.appendChild(button);
+        });
+        if (results.length) {
+            box.classList.remove("d-none");
+        } else {
+            hide();
+        }
+    }
+
+    async function search() {
+        const query = input.value.trim();
+        if (!query) {
+            hide();
+            return;
+        }
+        try {
+            const response = await fetch(
+                picker.dataset.searchUrl + "?q=" + encodeURIComponent(query),
+                { headers: { "Accept": "application/json" } }
+            );
+            if (!response.ok) return;
+            const data = await response.json();
+            render(data.results || []);
+        } catch (error) {
+            hide();
+        }
+    }
+
+    input.addEventListener("input", function () {
+        hidden.value = "";
+        clearTimeout(timer);
+        timer = setTimeout(search, 180);
+    });
+
+    input.addEventListener("focus", function () {
+        if (input.value.trim()) search();
+    });
+
+    input.addEventListener("blur", function () {
+        setTimeout(hide, 150);
+    });
+
+    document.addEventListener("click", function (event) {
+        if (!picker.contains(event.target)) hide();
+    });
+})();
+</script>

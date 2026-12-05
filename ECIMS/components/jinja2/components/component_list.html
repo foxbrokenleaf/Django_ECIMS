@@ -30,19 +30,11 @@
             <div class="col-md-4">
                 <label class="form-label small text-muted mb-1">关键字</label>
                 <input type="text" name="q" value="{{ filters.q }}" class="form-control"
-                       placeholder="名称 / 型号 / 参数值 / 制造商 / 封装 / UUID">
+                       placeholder="名称 / 型号 / 参数 / 制造商 / 封装 / UUID；空格分隔多个关键词（逻辑与）">
             </div>
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1">品类</label>
-                <select name="category" class="form-select">
-                    <option value="">全部品类</option>
-                    {% for c in categories %}
-                        <option value="{{ c.pk }}"
-                                {% if filters.category == c.pk|string %}selected{% endif %}>
-                            {{ c.full_path }}
-                        </option>
-                    {% endfor %}
-                </select>
+                {% include "components/_category_filter.html" %}
             </div>
             <div class="col-md-2">
                 <label class="form-label small text-muted mb-1">安装方式</label>

@@ -28,6 +28,7 @@ from .services import (
     InsufficientStock,
     bulk_create_categories,
     create_component_from_form,
+    find_category_by_path,
     register_stock_movement,
 )
 
@@ -298,8 +299,22 @@ def component_list(request):
         qs = qs.filter(component_keyword_q(keyword))
 
     category_id = (request.GET.get("category") or "").strip()
+    category_path = (request.GET.get("category_path") or "").strip()
+    selected_category = None
     if category_id.isdigit():
-        qs = qs.filter(category_id__in=category_subtree_ids(int(category_id)))
+        selected_category = Category.objects.filter(
+            pk=int(category_id), is_active=True,
+        ).first()
+    if selected_category is None and category_path:
+        selected_category = find_category_by_path(category_path)
+
+    if selected_category is not None:
+        category_id = str(selected_category.pk)
+        category_path = selected_category.full_path
+        qs = qs.filter(category_id__in=category_subtree_ids(selected_category.pk))
+    else:
+        category_id = ""
+        category_path = ""
 
     mount_type = (request.GET.get("mount_type") or "").strip()
     if mount_type:
@@ -322,6 +337,7 @@ def component_list(request):
         "filters": {
             "q": keyword,
             "category": category_id,
+            "category_path": category_path,
             "mount_type": mount_type,
             "low_stock": low_stock,
         },

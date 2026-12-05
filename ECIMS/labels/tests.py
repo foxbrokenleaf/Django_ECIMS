@@ -474,6 +474,47 @@ class LabelViewTests(TestCase):
         self.assertContains(response, "贴片电阻")
         self.assertNotContains(response, "别人的元件")
 
+    def test_home_search_multiple_terms_uses_and(self):
+        self.login()
+        response = self.client.get(reverse("labels:home"), {"q": "贴片 0603"})
+        self.assertContains(response, "贴片电阻")
+        self.assertNotContains(response, "别人的元件")
+
+        response = self.client.get(reverse("labels:home"), {"q": "贴片 OTHER"})
+        self.assertContains(response, "没有符合条件的元件")
+
+    def test_home_filters_by_category_path(self):
+        leaf = Category.objects.create(name="贴片电阻", parent=self.category)
+        self.component.category = leaf
+        self.component.save(update_fields=["category"])
+
+        self.login()
+        response = self.client.get(
+            reverse("labels:home"), {"category_path": "电阻/贴片电阻"},
+        )
+        self.assertContains(response, "贴片电阻")
+        self.assertNotContains(response, "别人的元件")
+        self.assertContains(
+            response, f'id="filterCategoryId" value="{leaf.pk}"',
+        )
+
+    def test_home_filters_combine_with_and(self):
+        leaf = Category.objects.create(name="贴片电阻", parent=self.category)
+        self.component.category = leaf
+        self.component.save(update_fields=["category"])
+
+        self.login()
+        response = self.client.get(
+            reverse("labels:home"),
+            {
+                "q": "贴片",
+                "category_path": "电阻/贴片电阻",
+                "has_stock": "1",
+            },
+        )
+        self.assertContains(response, "贴片电阻")
+        self.assertNotContains(response, "别人的元件")
+
     def test_home_low_stock_filter(self):
         self.login()
         response = self.client.get(reverse("labels:home"), {"low_stock": "1"})

@@ -718,8 +718,45 @@ class ComponentViewTests(TestCase):
         )
         self.assertContains(response, "贴片电阻 10kΩ")
         self.assertNotContains(response, "贴片电容 100nF")
-        # 品类下拉框回填当前筛选值（filters.category == c.pk|string）
-        self.assertEqual(response.content.decode().count("selected"), 1)
+        self.assertContains(
+            response, f'id="filterCategoryId" value="{self.root.pk}"',
+        )
+
+    def test_list_filters_by_category_path(self):
+        response = self.client.get(
+            reverse("components:component_list"),
+            {"category_path": "电阻/贴片电阻"},
+        )
+        self.assertContains(response, "贴片电阻 10kΩ")
+        self.assertNotContains(response, "贴片电容 100nF")
+        self.assertContains(
+            response, f'id="filterCategoryId" value="{self.child.pk}"',
+        )
+
+    def test_list_search_multiple_terms_uses_and(self):
+        response = self.client.get(
+            reverse("components:component_list"), {"q": "电阻 0603"},
+        )
+        self.assertContains(response, "贴片电阻 10kΩ")
+        self.assertNotContains(response, "贴片电容 100nF")
+
+        response = self.client.get(
+            reverse("components:component_list"), {"q": "电阻 CC0603"},
+        )
+        self.assertContains(response, "没有符合条件的元件")
+
+    def test_list_filters_combine_with_and(self):
+        response = self.client.get(
+            reverse("components:component_list"),
+            {
+                "q": "电阻",
+                "category_path": "电阻/贴片电阻",
+                "mount_type": "SMD",
+                "low_stock": "1",
+            },
+        )
+        self.assertContains(response, "贴片电阻 10kΩ")
+        self.assertNotContains(response, "贴片电容 100nF")
 
     def test_list_filters_low_stock_only(self):
         response = self.client.get(reverse("components:component_list"), {"low_stock": "1"})

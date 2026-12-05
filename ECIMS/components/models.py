@@ -1,3 +1,4 @@
+import re
 import uuid
 
 from django.db import models
@@ -203,27 +204,36 @@ class Component(models.Model):
 
 
 def component_keyword_q(keyword, extra_fields=()):
-    """元件关键词查询条件：常用字段模糊匹配 + 合法 UUID 精确匹配。
+    """元件关键词查询条件：空格分隔多个词时按逻辑与组合。
 
+    每个词在常用字段中模糊匹配（OR），多个词之间用 AND，例如
+    ``"电阻 0603"`` 要求同时命中“电阻”和“0603”。合法 UUID 按精确匹配。
     ``extra_fields`` 供调用方追加额外的模糊匹配字段，例如标签打印页还会
     按存放位置、批次号搜索。
     """
-    query = (
-        Q(name__icontains=keyword)
-        | Q(model_number__icontains=keyword)
-        | Q(value__icontains=keyword)
-        | Q(manufacturer__icontains=keyword)
-        | Q(package__icontains=keyword)
-    )
-    for field in extra_fields:
-        query |= Q(**{f"{field}__icontains": keyword})
+    terms = [term for term in re.split(r"\s+", str(keyword or "").strip()) if term]
+    if not terms:
+        return Q()
 
-    try:
-        uid = uuid.UUID(keyword)
-    except (AttributeError, TypeError, ValueError):
-        pass
-    else:
-        query |= Q(uid=uid)
+    query = Q()
+    for term in terms:
+        term_query = (
+            Q(name__icontains=term)
+            | Q(model_number__icontains=term)
+            | Q(value__icontains=term)
+            | Q(manufacturer__icontains=term)
+            | Q(package__icontains=term)
+        )
+        for field in extra_fields:
+            term_query |= Q(**{f"{field}__icontains": term})
+
+        try:
+            uid = uuid.UUID(term)
+        except (AttributeError, TypeError, ValueError):
+            pass
+        else:
+            term_query |= Q(uid=uid)
+        query &= term_query
     return query
 
 

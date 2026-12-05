@@ -1,4 +1,4 @@
-﻿# ECIMS 开发与维护指南
+# ECIMS 开发与维护指南
 
 > 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
 > 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 60 秒，298 个用例）
+# 跑全部测试（304 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -1587,6 +1587,22 @@ def generate_category_code():
 - API 新增/编辑元件也支持 `category_path`，与 `category` 二选一；
 - 历史软删除的同名品类会被复用并重新启用。
 
+### 9.18 筛选逻辑与与品类搜索
+
+- 元件管理、标签打印的关键词支持空格分隔多个词，例如
+  `电阻 0603`：每个词在名称/型号/参数/制造商/封装等字段内 OR 匹配，
+  多个词之间用 **AND**；
+- 其他筛选条件（品类、安装方式、库存、时间等）依次 `filter()`，同样是 AND；
+- 两个页面的品类筛选使用
+  `components/jinja2/components/_category_filter.html`：
+  - 输入时请求 `category_search` 动态匹配完整路径；
+  - 隐藏字段 `category` 保存 ID，可见字段 `category_path` 保存路径；
+  - 也可以直接提交完整路径，服务端通过 `find_category_by_path()` 精确解析；
+- 相关筛选逻辑：
+  - 元件管理：`components/views.py::component_list()`；
+  - 标签打印/导出：`labels/queries.py::filter_components()`；
+  - 关键词：`components/models.py::component_keyword_q()`。
+
 ---
 
 ## 10. 测试与调试
@@ -1609,15 +1625,15 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**298 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**304 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `components/tests.py` | Jinja2 助手、品类/品类树页面、筛选、增改删、库存登记、UID 行为 |
+| `components/tests.py` | Jinja2 助手、品类/品类树页面、筛选（逻辑与/品类路径）、增改删、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
-| `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、导出（时间/多选）、扫码 |
+| `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、筛选（逻辑与/品类路径）、导出（时间/多选）、扫码 |
 | `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
 | `assistant/tests.py` | 库存上下文、个人 AI 配置、对话服务（mock）、页面 |
 | `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签、BOM、AI、出入库接口 |
@@ -1760,6 +1776,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 品类 CRUD（列表、树状视图、详情、新增、编辑、删除，编码自动生成）；
 - 批量在指定品类下新增子品类；
 - 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、删除、初始入库）；
+- 元件管理/标签打印筛选：关键词多词逻辑与、品类动态搜索；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
 - 库存流水与出入库/盘点登记；
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；

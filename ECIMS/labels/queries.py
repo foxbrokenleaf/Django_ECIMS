@@ -4,10 +4,12 @@ from django.db.models import F, Q
 from django.utils.dateparse import parse_date
 
 from components.models import (
+    Category,
     Component,
     category_subtree_ids,
     component_keyword_q,
 )
+from components.services import find_category_by_path
 
 from .models import LabelPrintRecord
 
@@ -25,8 +27,21 @@ def filter_components(request):
         ))
 
     category_id = (request.GET.get("category") or "").strip()
+    category_path = (request.GET.get("category_path") or "").strip()
+    selected_category = None
     if category_id.isdigit():
-        qs = qs.filter(category_id__in=category_subtree_ids(int(category_id)))
+        selected_category = Category.objects.filter(
+            pk=int(category_id), is_active=True,
+        ).first()
+    if selected_category is None and category_path:
+        selected_category = find_category_by_path(category_path)
+    if selected_category is not None:
+        category_id = str(selected_category.pk)
+        category_path = selected_category.full_path
+        qs = qs.filter(category_id__in=category_subtree_ids(selected_category.pk))
+    else:
+        category_id = ""
+        category_path = ""
 
     mount_type = (request.GET.get("mount_type") or "").strip()
     if mount_type:
@@ -52,6 +67,7 @@ def filter_components(request):
     return qs, {
         "q": keyword,
         "category": category_id,
+        "category_path": category_path,
         "mount_type": mount_type,
         "low_stock": low_stock,
         "has_stock": has_stock,
