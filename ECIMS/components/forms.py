@@ -4,6 +4,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 
 from .models import Category, Component, StockRecord
+from .services import resolve_category_path
 
 
 class BootstrapFormMixin:
@@ -32,6 +33,16 @@ class ComponentForm(BootstrapFormMixin, forms.ModelForm):
         initial=0,
         help_text="仅新增时生效，会生成一条入库流水，默认 0",
     )
+    category_path = forms.CharField(
+        label="品类",
+        max_length=500,
+        required=False,
+        help_text="输入关键词选择已有品类；没有匹配时按 / 自动创建层级",
+        widget=forms.TextInput(attrs={
+            "autocomplete": "off",
+            "placeholder": "如：无源元件/二极管/发光二极管",
+        }),
+    )
 
     class Meta:
         model = Component
@@ -55,6 +66,10 @@ class ComponentForm(BootstrapFormMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["category"].queryset = Category.objects.filter(is_active=True)
+        self.fields["category"].required = False
+        self.fields["category"].widget = forms.HiddenInput()
+        if self.instance.pk and self.instance.category_id:
+            self.fields["category_path"].initial = self.instance.category.full_path
         self.fields["extra_specs"].error_messages["invalid"] = (
             '请输入合法的 JSON，例如 {"温度系数": "±100ppm"}'
         )
@@ -90,6 +105,25 @@ class ComponentForm(BootstrapFormMixin, forms.ModelForm):
                     f"型号「{model_number}」+ 制造商「{manufacturer or '未填写'}」"
                     "已存在，请直接编辑已有元件。"
                 )
+
+        selected_category = cleaned.get("category")
+        path = (cleaned.get("category_path") or "").strip()
+
+        if path:
+            if selected_category is not None and path == selected_category.full_path:
+                cleaned["category"] = selected_category
+            else:
+                try:
+                    category = resolve_category_path(path)
+                except ValueError as exc:
+                    self.add_error("category_path", str(exc))
+                else:
+                    cleaned["category"] = category
+                    cleaned["category_path"] = category.full_path
+        elif selected_category is not None:
+            cleaned["category_path"] = selected_category.full_path
+        else:
+            self.add_error("category_path", "请选择或输入品类。")
         return cleaned
 
 

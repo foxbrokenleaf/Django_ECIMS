@@ -5,6 +5,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Count, F, Q
 from django.db.models.deletion import ProtectedError
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -45,6 +46,33 @@ def category_list(request):
         "page_obj": page_obj,
         "is_paginated": page_obj.has_other_pages(),
     })
+
+
+@login_required
+def category_search(request):
+    """品类自动补全：按关键词搜索完整路径，返回 JSON。"""
+    query = (request.GET.get("q") or "").strip()
+    categories = (
+        Category.objects.filter(is_active=True)
+        .select_related(
+            "parent", "parent__parent", "parent__parent__parent",
+            "parent__parent__parent__parent",
+        )
+        .order_by("name")
+    )
+    results = []
+    lower_query = query.lower()
+    for category in categories:
+        path = category.full_path
+        if not lower_query or lower_query in path.lower():
+            results.append({
+                "id": category.pk,
+                "name": category.name,
+                "full_path": path,
+            })
+            if len(results) >= 30:
+                break
+    return JsonResponse({"query": query, "results": results})
 
 
 @login_required
@@ -239,9 +267,19 @@ def category_edit(request, pk):
 def category_delete(request, pk):
     category = get_object_or_404(Category, pk=pk)
     if request.method == "POST":
-        category.is_active = False
-        category.save(update_fields=["is_active"])
-        messages.success(request, "已停用")
+        name = category.name
+        if category.children.exists():
+            messages.error(request, "该品类下还有子品类，请先删除子品类。")
+            return redirect("components:category_detail", pk=pk)
+        if category.components.exists():
+            messages.error(request, "该品类下还有元件，请先移动或删除元件。")
+            return redirect("components:category_detail", pk=pk)
+        try:
+            category.delete()
+        except ProtectedError:
+            messages.error(request, "该品类仍被引用，无法删除。")
+            return redirect("components:category_detail", pk=pk)
+        messages.success(request, f"品类「{name}」已删除。")
         return redirect("components:category_list")
     return render(request, "components/category_confirm_delete.html", {"category": category})
 

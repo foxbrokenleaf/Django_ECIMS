@@ -47,7 +47,7 @@ from .utils import (
 )
 
 COMPONENT_WRITE_FIELDS = (
-    "name", "model_number", "category", "manufacturer", "description",
+    "name", "model_number", "category", "category_path", "manufacturer", "description",
     "package", "mount_type", "value", "tolerance",
     "voltage_rating", "power_rating", "extra_specs",
     "safety_stock", "unit", "storage_location", "batch_number",
@@ -91,6 +91,7 @@ def _component_form_data(request, instance=None):
             "name": instance.name,
             "model_number": instance.model_number,
             "category": instance.category_id or "",
+            "category_path": "",
             "manufacturer": instance.manufacturer,
             "description": instance.description,
             "package": instance.package,
@@ -116,6 +117,7 @@ def _component_form_data(request, instance=None):
             "name": "",
             "model_number": "",
             "category": "",
+            "category_path": "",
             "manufacturer": "",
             "description": "",
             "package": "",
@@ -301,17 +303,29 @@ def category_edit(request, pk):
 @api_methods(["POST", "DELETE"])
 @api_auth_required
 def category_delete(request, pk):
-    """停用品类（软删除）。"""
+    """删除品类（硬删除，必须先清空子品类和元件）。"""
     category = _get_category(pk)
     if category is None:
         return error_response("品类不存在。", 404, "not_found")
 
-    category.is_active = False
-    category.save(update_fields=["is_active"])
-    return json_response({
-        "detail": "品类已停用。",
-        "category": category_payload(category),
-    })
+    if category.children.exists():
+        return error_response(
+            "该品类下还有子品类，请先删除子品类。",
+            409,
+            "category_not_empty",
+        )
+    if category.components.exists():
+        return error_response(
+            "该品类下还有元件，请先移动或删除元件。",
+            409,
+            "category_not_empty",
+        )
+
+    try:
+        category.delete()
+    except ProtectedError:
+        return error_response("该品类仍被引用，无法删除。", 409, "category_not_empty")
+    return json_response({"detail": "品类已删除。", "id": pk})
 
 
 _INVALID = object()

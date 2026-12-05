@@ -9,6 +9,33 @@ from django.db import IntegrityError, transaction
 from .models import Category, Component, StockRecord
 
 MAX_BULK_CATEGORIES = 200
+MAX_CATEGORY_PATH_DEPTH = 20
+
+
+def resolve_category_path(path):
+    """按 ``无源元件/二极管/发光二极管`` 查找或创建完整品类路径。
+
+    已存在的同名品类会复用；历史软删除的品类会重新启用。
+    """
+    raw = str(path or "").strip().replace("\\", "/")
+    parts = [part.strip() for part in raw.split("/") if part.strip()]
+    if not parts:
+        raise ValueError("请选择或输入品类。")
+    if len(parts) > MAX_CATEGORY_PATH_DEPTH:
+        raise ValueError(f"品类层级不能超过 {MAX_CATEGORY_PATH_DEPTH} 级。")
+
+    parent = None
+    for name in parts:
+        if len(name) > 100:
+            raise ValueError("单个品类名称不能超过 100 个字符。")
+        category, _created = Category.objects.get_or_create(
+            parent=parent, name=name,
+        )
+        if not category.is_active:
+            category.is_active = True
+            category.save(update_fields=["is_active", "updated_at"])
+        parent = category
+    return parent
 
 
 class InsufficientStock(Exception):

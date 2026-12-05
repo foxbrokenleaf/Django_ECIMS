@@ -502,7 +502,39 @@ class CategoryFormViewTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "确认删除")
+        self.assertContains(response, "此操作不可恢复")
         self.assertContains(response, "电阻")
+
+    def test_delete_leaf_category_hard_deletes(self):
+        leaf = Category.objects.create(name="待删除叶子", parent=self.category)
+        response = self.client.post(
+            reverse("components:category_delete", args=[leaf.pk]),
+        )
+        self.assertRedirects(response, reverse("components:category_list"))
+        self.assertFalse(Category.objects.filter(pk=leaf.pk).exists())
+
+    def test_delete_category_blocked_by_children(self):
+        child = Category.objects.create(name="子品类", parent=self.category)
+        response = self.client.post(
+            reverse("components:category_delete", args=[self.category.pk]),
+        )
+        self.assertRedirects(
+            response,
+            reverse("components:category_detail", args=[self.category.pk]),
+        )
+        self.assertTrue(Category.objects.filter(pk=self.category.pk).exists())
+        self.assertTrue(Category.objects.filter(pk=child.pk).exists())
+
+    def test_delete_category_blocked_by_components(self):
+        Component.objects.create(
+            name="阻止删除", model_number="BLOCK-DEL-1",
+            category=self.category,
+        )
+        response = self.client.post(
+            reverse("components:category_delete", args=[self.category.pk]),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Category.objects.filter(pk=self.category.pk).exists())
 
 
 class CategoryTreeViewTests(TestCase):
@@ -560,6 +592,14 @@ class CategoryTreeViewTests(TestCase):
         self.assertContains(
             response, reverse("components:category_edit", args=[self.leaf.pk]),
         )
+
+    def test_tree_has_collapse_and_expand_controls(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("components:category_tree"))
+        self.assertContains(response, 'data-target="tree-children-')
+        self.assertContains(response, "全部展开")
+        self.assertContains(response, "全部收起")
+        self.assertContains(response, "tree-toggle")
 
     def test_edit_rejects_parent_cycle(self):
         self.client.force_login(self.superuser)
@@ -737,6 +777,55 @@ class ComponentViewTests(TestCase):
         self.assertEqual(record.quantity_after, 30)
         self.assertEqual(record.operator, self.superuser)
 
+    def test_category_search_returns_matching_full_paths(self):
+        root = Category.objects.create(name="无源元件")
+        middle = Category.objects.create(name="二极管", parent=root)
+        leaf = Category.objects.create(name="发光二极管", parent=middle)
+
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse("components:category_search"), {"q": "二极管"},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["query"], "二极管")
+        paths = [item["full_path"] for item in payload["results"]]
+        self.assertIn("无源元件/二极管", paths)
+        self.assertIn("无源元件/二极管/发光二极管", paths)
+        self.assertIn(
+            {
+                "id": leaf.pk,
+                "name": "发光二极管",
+                "full_path": "无源元件/二极管/发光二极管",
+            },
+            payload["results"],
+        )
+
+    def test_create_component_auto_creates_category_path(self):
+        self.client.force_login(self.superuser)
+        data = self.form_data(
+            model_number="AUTO-CAT-1",
+            category="",
+            category_path="无源元件/二极管/发光二极管",
+        )
+        response = self.client.post(reverse("components:component_create"), data)
+        self.assertEqual(response.status_code, 302)
+
+        component = Component.objects.get(model_number="AUTO-CAT-1")
+        self.assertEqual(
+            component.category.full_path,
+            "无源元件/二极管/发光二极管",
+        )
+        self.assertEqual(
+            Category.objects.filter(
+                name__in=["无源元件", "二极管", "发光二极管"],
+            ).count(),
+            3,
+        )
+        self.assertEqual(
+            Category.objects.get(name="发光二极管").parent.name, "二极管",
+        )
+
     def test_create_duplicate_model_and_manufacturer_rejected(self):
         self.client.force_login(self.superuser)
         response = self.client.post(
@@ -871,6 +960,9 @@ class ComponentViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "新增元件")
         self.assertContains(response, 'name="initial_stock"')
+        self.assertContains(response, 'name="category_path"')
+        self.assertContains(response, "categorySuggestions")
+        self.assertContains(response, reverse("components:category_search"))
         # {{ csrf_input }} 由 Django Jinja2 后端注入
         self.assertContains(response, "csrfmiddlewaretoken")
 

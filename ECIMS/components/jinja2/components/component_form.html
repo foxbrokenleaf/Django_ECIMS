@@ -51,7 +51,30 @@
                     {{ form_field(form.model_number) }}
                 </div>
                 <div class="col-md-6 mb-3">
-                    {{ form_field(form.category) }}
+                    <label class="form-label small text-muted mb-1" for="id_category_path">
+                        品类 <span class="text-danger">*</span>
+                    </label>
+                    <div class="position-relative" id="categoryPicker"
+                         data-search-url="{{ url('components:category_search') }}">
+                        {{ form.category }}
+                        <input type="text" name="category_path" id="id_category_path"
+                               class="form-control" autocomplete="off"
+                               value="{{ form.category_path.value() or '' }}"
+                               placeholder="输入品类名称或完整路径，如：无源元件/贴片电阻">
+                        <div id="categorySuggestions"
+                             class="list-group position-absolute w-100 shadow-sm d-none"
+                             style="z-index: 1050; max-height: 260px; overflow-y: auto;"></div>
+                    </div>
+                    <div class="form-text">
+                        输入关键词会动态匹配数据库中已有的完整品类；没有匹配时，
+                        提交后会按 <code>/</code> 自动创建对应层级。
+                    </div>
+                    {% for error in form.category_path.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                    {% for error in form.category.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
                 </div>
                 <div class="col-md-6 mb-3">
                     {{ form_field(form.manufacturer) }}
@@ -175,4 +198,124 @@
     </div>
 </form>
 
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    const picker = document.getElementById("categoryPicker");
+    const input = document.getElementById("id_category_path");
+    const hidden = document.getElementById("id_category");
+    const box = document.getElementById("categorySuggestions");
+    if (!picker || !input || !hidden || !box) return;
+
+    let timer = null;
+    let items = [];
+    let activeIndex = -1;
+
+    function hide() {
+        box.classList.add("d-none");
+        box.innerHTML = "";
+        items = [];
+        activeIndex = -1;
+    }
+
+    function choose(item) {
+        input.value = item.full_path;
+        hidden.value = item.id;
+        hide();
+        input.focus();
+    }
+
+    function render(results, query) {
+        box.innerHTML = "";
+        items = results;
+        activeIndex = -1;
+
+        results.forEach(function (item) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "list-group-item list-group-item-action";
+            button.textContent = item.full_path;
+            button.addEventListener("click", function () { choose(item); });
+            box.appendChild(button);
+        });
+
+        if (!results.length) {
+            const hint = document.createElement("div");
+            hint.className = "list-group-item small text-muted";
+            hint.textContent = "没有匹配的品类，提交时将创建：" + query;
+            box.appendChild(hint);
+        }
+        box.classList.remove("d-none");
+    }
+
+    async function search() {
+        const query = input.value.trim();
+        if (!query) {
+            hide();
+            return;
+        }
+        try {
+            const response = await fetch(
+                picker.dataset.searchUrl + "?q=" + encodeURIComponent(query),
+                { headers: { "Accept": "application/json" } }
+            );
+            if (!response.ok) return;
+            const data = await response.json();
+            render(data.results || [], query);
+        } catch (error) {
+            hide();
+        }
+    }
+
+    input.addEventListener("input", function () {
+        hidden.value = "";
+        clearTimeout(timer);
+        timer = setTimeout(search, 180);
+    });
+
+    input.addEventListener("focus", function () {
+        if (input.value.trim()) search();
+    });
+
+    input.addEventListener("keydown", function (event) {
+        if (box.classList.contains("d-none")) return;
+        if (event.key === "ArrowDown") {
+            event.preventDefault();
+            activeIndex = Math.min(activeIndex + 1, items.length - 1);
+        } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            activeIndex = Math.max(activeIndex - 1, 0);
+        } else if (event.key === "Enter" && activeIndex >= 0 && items[activeIndex]) {
+            event.preventDefault();
+            choose(items[activeIndex]);
+            return;
+        } else if (event.key === "Escape") {
+            hide();
+            return;
+        } else {
+            return;
+        }
+
+        Array.from(box.children).forEach(function (child, index) {
+            if (child.classList.contains("list-group-item-action")) {
+                child.classList.toggle("active", index === activeIndex);
+            }
+        });
+        const active = box.children[activeIndex];
+        if (active && active.scrollIntoView) {
+            active.scrollIntoView({ block: "nearest" });
+        }
+    });
+
+    document.addEventListener("click", function (event) {
+        if (!picker.contains(event.target)) hide();
+    });
+
+    input.addEventListener("blur", function () {
+        setTimeout(hide, 150);
+    });
+})();
+</script>
 {% endblock %}

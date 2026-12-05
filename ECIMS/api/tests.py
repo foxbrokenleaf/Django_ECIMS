@@ -540,6 +540,31 @@ class ComponentWriteApiTests(ApiTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("name", response.json()["errors"])
 
+    def test_create_component_with_category_path(self):
+        response = self.json_request(
+            "post", "api:component_create",
+            self.payload(
+                model_number="AUTO-API-1",
+                category="",
+                category_path="API 无源/API 二极管",
+            ),
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 201)
+        component = Component.objects.get(pk=response.json()["id"])
+        self.assertEqual(component.category.full_path, "API 无源/API 二极管")
+
+    def test_edit_component_category_by_id(self):
+        new_category = Category.objects.create(name="API 新品类")
+        response = self.json_request(
+            "patch", "api:component_edit",
+            {"category": new_category.pk},
+            token=self.super_token, args=[self.component.pk],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.category, new_category)
+
     def test_edit_component_partial_update(self):
         original_uid = self.component.uid
         response = self.json_request(
@@ -731,17 +756,36 @@ class CategoryWriteApiTests(ApiTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["code"], "invalid_parent")
 
-    def test_delete_category_is_soft(self):
+    def test_delete_category_is_hard(self):
         child = Category.objects.create(
-            name="待停用品类", code="DEL-API", parent=self.category,
+            name="待删除品类", code="DEL-API", parent=self.category,
         )
         response = self.json_request(
             "post", "api:category_delete", {},
             token=self.super_token, args=[child.pk],
         )
         self.assertEqual(response.status_code, 200)
-        child.refresh_from_db()
-        self.assertFalse(child.is_active)
+        self.assertFalse(Category.objects.filter(pk=child.pk).exists())
+
+    def test_delete_category_with_children_is_blocked(self):
+        child = Category.objects.create(
+            name="阻止删除的子品类", code="DEL-API-CHILD", parent=self.category,
+        )
+        response = self.json_request(
+            "post", "api:category_delete", {},
+            token=self.super_token, args=[self.category.pk],
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["code"], "category_not_empty")
+        self.assertTrue(Category.objects.filter(pk=child.pk).exists())
+
+    def test_delete_category_with_components_is_blocked(self):
+        response = self.json_request(
+            "post", "api:category_delete", {},
+            token=self.super_token, args=[self.category.pk],
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(Category.objects.filter(pk=self.category.pk).exists())
 
 
 class RequisitionApiTests(ApiTestBase):

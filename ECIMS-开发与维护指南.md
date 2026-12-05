@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（约 57 秒，288 个用例）
+# 跑全部测试（约 60 秒，298 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -293,11 +293,12 @@ TEMPLATES = [
 | POST | `/components/<int:pk>/stock/` | `components:component_stock` | 登录 |
 | GET | `/components/categories/` | `components:category_list` | 登录 |
 | GET | `/components/categories/tree/` | `components:category_tree` | 登录；树状展示与增删改入口 |
+| GET | `/components/categories/search/` | `components:category_search` | 登录；品类自动补全 JSON |
 | GET/POST | `/components/categories/create/` | `components:category_create` | 登录 + **超级用户**（编码自动生成） |
 | GET/POST | `/components/categories/bulk-create/` | `components:category_bulk_create` | 登录 + **超级用户**（批量新增子品类） |
 | GET | `/components/categories/<int:pk>/` | `components:category_detail` | 登录 |
 | GET/POST | `/components/categories/<int:pk>/edit/` | `components:category_edit` | 登录 |
-| GET/POST | `/components/categories/<int:pk>/delete/` | `components:category_delete` | 登录（软删除：`is_active=False`） |
+| GET/POST | `/components/categories/<int:pk>/delete/` | `components:category_delete` | 登录（硬删除；子品类/元件非空时阻止） |
 
 ### 4.3 requisitions
 
@@ -371,7 +372,7 @@ Authorization: Bearer <token>
 | POST | `/api/v1/categories/bulk-create/` | 批量新增子品类 |
 | GET | `/api/v1/categories/<id>/` | 品类详情（子类 + 元件） |
 | PUT/PATCH/POST | `/api/v1/categories/<id>/edit/` | 编辑品类 |
-| POST/DELETE | `/api/v1/categories/<id>/delete/` | 停用品类 |
+| POST/DELETE | `/api/v1/categories/<id>/delete/` | 删除品类（需先清空子品类/元件） |
 | GET | `/api/v1/components/` | 元件列表/搜索（支持 UUID） |
 | POST | `/api/v1/components/create/` | 新增元件（含初始入库/附件） |
 | POST | `/api/v1/components/import/` | 批量导入元件（xlsx/csv） |
@@ -441,7 +442,7 @@ Authorization: Bearer <token>
 | `code` | CharField(50, unique, editable=False) | 系统自动生成的唯一 ID（`CAT-` + UUID），创建后不可修改 |
 | `parent` | FK(self, null) | 上级品类，支持多级树 |
 | `description` | TextField | 描述 |
-| `is_active` | Boolean | 启用；删除页面实际是停用 |
+| `is_active` | Boolean | 启用；历史兼容字段，删除为硬删除 |
 | `created_at` / `updated_at` | DateTime | 审计 |
 
 - 约束：同一父级下名称唯一（`unique_category_name_per_parent`）；
@@ -648,14 +649,15 @@ Authorization: Bearer <token>
 
 ### 6.4 删除策略
 
-`Category` 的「删除」是停用（`is_active=False`）；`Component` 的「删除」是
+`Category` 的「删除」是**直接从数据库移除**（硬删除）；`Component` 的「删除」也是
 **直接从数据库移除**：
 
+- 品类下存在子品类或元件时，删除会被阻止，页面/API 会提示先处理；
+- 品类删除后编码释放，重新创建会得到新的 `CAT-...` 编码；
 - 元件删除后，其 `StockRecord` 流水会级联删除，标签打印记录保留快照
   （`component` 置空）；
 - 若元件已被入库/使用/报损申请引用（`BaseApply.component` 为 `PROTECT`），
-  删除会被阻止，页面/API 会提示先处理申请单；
-- 品类仍是停用，保留其下元件与历史数据。
+  删除会被阻止，页面/API 会提示先处理申请单。
 
 ### 6.5 审计与统计
 
@@ -1555,7 +1557,8 @@ def generate_category_code():
 - 页面：`/components/categories/tree/`，视图 `components:category_tree`；
 - 用 `ECIMS/components/views.py::category_tree()` 组装 `roots`，模板
   `category_tree.html` 用 Jinja 宏递归渲染；
-- 每个节点可直接新增子品类（超级用户）、编辑、停用；
+- 每个节点可直接新增子品类（超级用户）、编辑、删除；
+- 有子品类的节点带折叠按钮，支持单节点收起/展开和「全部展开/全部收起」；
 - 文件位置：`components/jinja2/components/category_tree.html`；
 - 侧边栏「品类树」和品类列表/详情页都有入口；
 - 编辑品类时会校验上级不能是自身或子品类，避免形成环。
@@ -1572,6 +1575,17 @@ def generate_category_code():
 - 选中的元件导出不受时间/关键词筛选限制，按勾选顺序输出；
 - 双联导出仍支持 `layout=dual`；
 - 修改导出列时必须同步 `_component_row()`、测试和本文档。
+
+### 9.17 元件品类搜索与自动建树
+
+- 新增/编辑元件页的品类输入框绑定
+  `/components/categories/search/?q=...`，输入时动态返回匹配的完整路径；
+- 选中已有项时隐藏字段 `category` 保存品类 ID；
+- 没有匹配时直接输入路径（如 `无源元件/二极管/发光二极管`），提交后
+  `components/services.py::resolve_category_path()` 会逐级查找/创建；
+- 表单字段：`category`（隐藏 ID）+ `category_path`（可见文本）；
+- API 新增/编辑元件也支持 `category_path`，与 `category` 二选一；
+- 历史软删除的同名品类会被复用并重新启用。
 
 ---
 
@@ -1595,7 +1609,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**288 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**298 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1700,8 +1714,8 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
     `unique` 约束；并发写入仍可能抛 `IntegrityError`，需要时在视图捕获。
 11. **外键用字符串**：跨应用引用写成 `"components.Component"`，避免循环导入；
     `components` 不要反向 import `labels` / `requisitions`。
-12. **删除策略**：`Category` 是停用（`is_active=False`），`Component` 是
-    物理删除；列表/筛选仍要按 `is_active=True` 处理品类，元件删除后流水级联删除。
+12. **删除策略**：`Category` 和 `Component` 都是物理删除；品类有子品类或
+    元件时阻止删除，元件被申请单引用时阻止删除。
 13. **Excel 列顺序**：`exports.py` 中列定义与行数据必须一一对应。
 14. **打印依赖**：没有 dtpweb / 打印机时，标签页面会给出提示而不是崩溃；
     本地调试可设 `DTPWEB_DRY_RUN = True`。
@@ -1743,7 +1757,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 
 - Token 登录 / 退出 / 当前用户 / 个人中心概览；
 - 用户列表、创建普通用户/超级用户（超级用户）；
-- 品类 CRUD（列表、树状视图、详情、新增、编辑、停用，编码自动生成）；
+- 品类 CRUD（列表、树状视图、详情、新增、编辑、删除，编码自动生成）；
 - 批量在指定品类下新增子品类；
 - 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、删除、初始入库）；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
@@ -1751,7 +1765,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；
 - 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
 - 元件清单与打印记录的 Excel 导出（xlsx，支持时间筛选、勾选元件、双联）；
-- 品类树视图（树内新增子品类、编辑、停用）；
+- 品类树视图（树内新增子品类、编辑、删除、收起/展开）；
 - BOM 导入（xlsx/csv/XML 自定义映射）、列表、详情、缺口分析与删除；
 - AI 库存分析对话（每个账户独立配置 OpenAI 兼容接口）。
 
@@ -1785,7 +1799,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `api/serializers.py` | 元件/品类/流水/申请/标签/BOM/用户的 JSON 结构 |
 | `api/urls.py` | `/api/v1/` 路由 |
 | `api/admin.py` | 令牌后台（只读，删除即吊销） |
-| `api/tests.py` | 99 个接口测试 |
+| `api/tests.py` | 103 个接口测试 |
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
 | `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
 | `boms/importers.py` | BOM 解析、元件匹配、模板生成 |

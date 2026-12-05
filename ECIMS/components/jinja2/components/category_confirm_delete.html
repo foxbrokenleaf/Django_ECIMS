@@ -1,10 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>确认删除</h2>
-<p>确定要停用品类「{{ category.full_path }}」吗？</p>
+<p>确定要删除品类「{{ category.full_path }}」吗？此操作不可恢复。</p>
+<p class="text-muted small">
+    如果该品类下还有子品类或元件，系统会阻止删除；请先处理子品类或移动元件。
+</p>
 <form method="post">
   {{ csrf_input }}
-  <button type="submit">确认</button>
+  <button type="submit">确认删除</button>
   <a href="{{ url('components:category_list') }}">取消</a>
 </form>
 {% endblock %}

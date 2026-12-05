@@ -197,7 +197,7 @@ Authorization: Bearer <token>
 | --- | --- | --- |
 | 查询品类/元件/库存/申请/标签 | ✅ | ✅ |
 | 元件编辑、删除 | ✅ | ✅ |
-| 品类编辑、停用 | ✅ | ✅ |
+| 品类编辑、删除 | ✅ | ✅ |
 | 登记出入库 | ✅ | ✅ |
 | 提交/取消自己的申请 | ✅ | ✅ |
 | 审批申请 | ❌（需 `is_staff`） | ✅ |
@@ -233,7 +233,7 @@ Authorization: Bearer <token>
 | POST | `/api/v1/categories/bulk-create/` | 批量新增子品类 | 超级用户 |
 | GET | `/api/v1/categories/{id}/` | 品类详情（子类 + 元件） | 登录 |
 | PUT/PATCH/POST | `/api/v1/categories/{id}/edit/` | 编辑品类 | 登录 |
-| POST/DELETE | `/api/v1/categories/{id}/delete/` | 停用品类 | 登录 |
+| POST/DELETE | `/api/v1/categories/{id}/delete/` | 删除品类（需先清空） | 登录 |
 
 ### 元件与库存
 
@@ -424,14 +424,15 @@ Authorization: Bearer <token>
 {"name": "贴片电阻（新）", "parent": 1}
 ```
 
-### 6.4 停用品类
+### 6.4 删除品类
 
 `POST/DELETE /api/v1/categories/{id}/delete/`
 
-软删除（`is_active=False`），返回：
+硬删除。品类下还有子品类或元件时返回 `409 category_not_empty`，
+需要先处理子品类或移动元件。
 
 ```json
-{"detail": "品类已停用。", "category": {"id": 2, "is_active": false}}
+{"detail": "品类已删除。", "id": 2}
 ```
 
 ### 6.5 批量新增子品类
@@ -523,6 +524,8 @@ Authorization: Bearer <token>
 ```
 
 - `uid` 留空自动生成；也可传标准 UUID；
+- `category` 与 `category_path` 二选一：`category` 传品类 ID；
+  `category_path` 传完整路径（如 `无源元件/二极管/发光二极管`），路径不存在时自动创建；
 - `initial_stock` > 0 时同时生成一条入库流水（与网页端一致）；
 - `extra_specs` 可直接传 JSON 对象；
 - 未提供的可选字段使用默认值。
@@ -1232,6 +1235,7 @@ Authorization: Bearer <token>
 | 401 | `invalid_credentials` | 用户名或密码错误（账号停用也走这里） |
 | 401 | `unauthorized` | 缺少 token、token 无效/过期、用户被停用 |
 | 403 | `forbidden` | 无权执行（非超级用户/非审批人/非本人） |
+| 409 | `category_not_empty` | 品类下还有子品类或元件，无法删除 |
 | 409 | `protected` | 元件已被申请单引用，无法删除 |
 | 404 | `not_found` | 品类/元件/申请/模板/BOM 不存在 |
 | 405 | `method_not_allowed` | 请求方法不支持，响应带 `Allow` 头 |
