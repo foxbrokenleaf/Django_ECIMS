@@ -150,6 +150,12 @@
                     </a>
                 </li>
                 <li class="nav-item">
+                    <a class="nav-link {{ nav_active('components:dashboard') }}"
+                       href="{{ url('components:dashboard') }}">
+                        <i class="bi bi-bar-chart-line"></i> 数据图表
+                    </a>
+                </li>
+                <li class="nav-item">
                     <a class="nav-link {{ nav_active('labels:home', 'labels:history', 'labels:template', 'labels:preview', 'labels:scan') }}"
                        href="{{ url('labels:home') }}">
                         <i class="bi bi-tags"></i> 标签打印

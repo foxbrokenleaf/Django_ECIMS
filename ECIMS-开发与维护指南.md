@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（304 个用例）
+# 跑全部测试（311 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -283,6 +283,7 @@ TEMPLATES = [
 | 方法 | 路径 | 视图名 | 访问要求 |
 | --- | --- | --- | --- |
 | GET | `/components/` | `components:component_list` | 登录 |
+| GET | `/components/dashboard/` | `components:dashboard` | 登录；库存图表 |
 | GET/POST | `/components/create/` | `components:component_create` | 登录 + **超级用户** |
 | GET/POST | `/components/import/` | `components:component_import` | 登录 + **超级用户** |
 | GET | `/components/import/template/` | `components:component_import_template` | 登录 + **超级用户** |
@@ -317,6 +318,10 @@ TEMPLATES = [
 | 方法 | 路径 | 视图名 | 访问要求 |
 | --- | --- | --- | --- |
 | GET | `/labels/` | `labels:home` | 登录 |
+| GET | `/labels/list/` | `labels:list` | 登录；导出/打印列表 |
+| POST | `/labels/list/add/` | `labels:list_add` | 登录；加入列表 |
+| POST | `/labels/list/remove/` | `labels:list_remove` | 登录；移出列表 |
+| POST | `/labels/list/clear/` | `labels:list_clear` | 登录；清空列表 |
 | GET/POST | `/labels/export/components/` | `labels:export_components` | 登录；`layout=dual` 双联，POST 可导出勾选元件 |
 | POST | `/labels/print/` | `labels:print` | 登录 |
 | GET | `/labels/printers/` | `labels:printers` | 登录（返回 JSON） |
@@ -1603,6 +1608,34 @@ def generate_category_code():
   - 标签打印/导出：`labels/queries.py::filter_components()`；
   - 关键词：`components/models.py::component_keyword_q()`。
 
+### 9.19 标签导出/打印列表
+
+- 页面：`/labels/list/`，入口在标签打印页顶部和每行「加入列表」；
+- 列表保存在 session（`labels/selection.py`，key
+  `label_component_list`），最多 500 个元件；
+- 加入方式：
+  - 单行按钮：`label_list_add` + `add_component`；
+  - 批量：勾选后点「加入所选到列表」；
+- 列表页可：
+  - 用现有模板/打印机批量打印（复用 `labels:print`）；
+  - 导出 Excel（复用 `labels:export_components`，POST 选中列表）；
+  - 逐条移除、清空；
+- 列表只保存元件 ID，已删除/停用元件在打开列表时自动清理。
+
+### 9.20 库存数据图表
+
+- 页面：`/components/dashboard/`，侧边栏「数据图表」；
+- 视图：`components/views.py::component_dashboard()`；
+- 指标：元件总数、库存总量、低库存数、品类数、参考库存价值、流水数；
+- 图表（Chart.js CDN）：
+  - 品类元件数 Top 10；
+  - 低库存/正常库存占比；
+  - 安装方式分布；
+  - 库存量 Top 10 元件；
+- 图表数据由服务端生成 JSON，并对 `<`/`>`/`&` 做转义后放入
+  `<script type="application/json">`；
+- 模板：`components/jinja2/components/dashboard.html`。
+
 ---
 
 ## 10. 测试与调试
@@ -1625,15 +1658,15 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**304 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**311 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `components/tests.py` | Jinja2 助手、品类/品类树页面、筛选（逻辑与/品类路径）、增改删、库存登记、UID 行为 |
+| `components/tests.py` | Jinja2 助手、品类/品类树、筛选（逻辑与/品类路径）、库存图表、增改删、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
-| `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、筛选（逻辑与/品类路径）、导出（时间/多选）、扫码 |
+| `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、筛选（逻辑与/品类路径）、导出/打印列表、导出（时间/多选）、扫码 |
 | `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
 | `assistant/tests.py` | 库存上下文、个人 AI 配置、对话服务（mock）、页面 |
 | `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签、BOM、AI、出入库接口 |
@@ -1781,6 +1814,8 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 库存流水与出入库/盘点登记；
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；
 - 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
+- 标签导出/打印列表：把库存元件加入 session 列表，统一导出或打印；
+- 库存数据图表：总量、低库存、品类/安装方式/TOP 库存；
 - 元件清单与打印记录的 Excel 导出（xlsx，支持时间筛选、勾选元件、双联）；
 - 品类树视图（树内新增子品类、编辑、删除、收起/展开）；
 - BOM 导入（xlsx/csv/XML 自定义映射）、列表、详情、缺口分析与删除；
@@ -1827,6 +1862,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `assistant/services.py` | 库存上下文 + 按用户配置调用 AI |
 | `requisitions/services.py` | 申请提交与审批服务（网页与 API 共用） |
 | `labels/queries.py` | 标签页元件/打印记录筛选（网页与 API 共用） |
+| `labels/selection.py` | 标签导出/打印列表（session） |
 | `settings.py` | `INSTALLED_APPS`、`API_TOKEN_TTL_DAYS` |
 | `ECIMS/urls.py` | 挂载 `path("api/v1/", include("api.urls"))` |
 

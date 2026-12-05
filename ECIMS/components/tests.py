@@ -613,6 +613,43 @@ class CategoryTreeViewTests(TestCase):
         self.assertIsNone(self.root.parent_id)
 
 
+class DashboardViewTests(TestCase):
+    """库存图表页：统计口径与页面渲染。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = get_user_model().objects.create_user(
+            username="chart-user", password="test-pass-123",
+        )
+        cls.category = Category.objects.create(name="电阻")
+        Component.objects.create(
+            name="贴片电阻", model_number="CHART-R-1",
+            category=cls.category, stock_quantity=5, safety_stock=20,
+        )
+        Component.objects.create(
+            name="贴片电容", model_number="CHART-C-1",
+            category=cls.category, stock_quantity=10, safety_stock=2,
+        )
+
+    def test_dashboard_requires_login(self):
+        response = self.client.get(reverse("components:dashboard"))
+        self.assertEqual(response.status_code, 302)
+
+    def test_dashboard_renders_statistics_and_charts(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("components:dashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "库存数据图表")
+        self.assertContains(response, "元件总数")
+        self.assertContains(response, "库存总量")
+        self.assertContains(response, "低库存元件")
+        self.assertContains(response, "categoryChart")
+        self.assertContains(response, "statusChart")
+        self.assertContains(response, "topStockChart")
+        self.assertContains(response, 'id="chartData"')
+        self.assertContains(response, "贴片电阻")
+
+
 class ComponentViewTests(TestCase):
     """元件管理：列表筛选、增改删、出入库登记。"""
 

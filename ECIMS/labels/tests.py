@@ -712,6 +712,108 @@ class LabelViewTests(TestCase):
         self.assertFalse(self.template.is_default)
 
 
+@override_settings(DTPWEB_DRY_RUN=True)
+class LabelListTests(TestCase):
+    """标签页导出/打印列表：加入、移除、清空与导出。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.category = Category.objects.create(name="电阻")
+        cls.component = Component.objects.create(
+            name="贴片电阻", model_number="LIST-R-1", category=cls.category,
+            stock_quantity=10, safety_stock=2,
+        )
+        cls.other = Component.objects.create(
+            name="贴片电容", model_number="LIST-C-1", category=cls.category,
+            stock_quantity=20, safety_stock=2,
+        )
+        LabelTemplate.objects.create(
+            name="列表模板", width_mm=40, height_mm=30, is_default=True,
+        )
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "list-user", password="pw12345678",
+        )
+        self.client.force_login(self.user)
+
+    def test_home_shows_list_entry_and_add_button(self):
+        response = self.client.get(reverse("labels:home"))
+        self.assertContains(response, reverse("labels:list"))
+        self.assertContains(response, "加入所选到列表")
+        self.assertContains(response, reverse("labels:list_add"))
+
+    def test_add_single_component_to_list(self):
+        response = self.client.post(
+            reverse("labels:list_add"),
+            {"add_component": self.component.pk},
+        )
+        self.assertRedirects(response, reverse("labels:home"))
+        self.assertEqual(
+            self.client.session["label_component_list"],
+            [self.component.pk],
+        )
+
+        page = self.client.get(reverse("labels:list"))
+        self.assertContains(page, "贴片电阻")
+        self.assertContains(page, "导出列表 Excel")
+        self.assertContains(page, "打印列表")
+
+    def test_bulk_add_and_deduplicate(self):
+        self.client.post(
+            reverse("labels:list_add"),
+            {"component": [self.component.pk, self.other.pk, self.component.pk]},
+        )
+        self.assertEqual(
+            self.client.session["label_component_list"],
+            [self.component.pk, self.other.pk],
+        )
+
+        self.client.post(
+            reverse("labels:list_add"),
+            {"component": [self.component.pk]},
+        )
+        self.assertEqual(
+            self.client.session["label_component_list"],
+            [self.component.pk, self.other.pk],
+        )
+
+    def test_remove_and_clear_list(self):
+        self.client.post(
+            reverse("labels:list_add"),
+            {"component": [self.component.pk, self.other.pk]},
+        )
+        self.client.post(
+            reverse("labels:list_remove"),
+            {"remove_component": self.component.pk},
+        )
+        self.assertEqual(
+            self.client.session["label_component_list"],
+            [self.other.pk],
+        )
+
+        self.client.post(reverse("labels:list_clear"))
+        self.assertEqual(self.client.session.get("label_component_list", []), [])
+
+    def test_export_list_components(self):
+        self.client.post(
+            reverse("labels:list_add"),
+            {"component": [self.component.pk]},
+        )
+        response = self.client.post(
+            reverse("labels:export_components"),
+            {
+                "export_selected": "1",
+                "component": [self.component.pk],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        sheet = load_workbook(BytesIO(response.content)).active
+        rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1], "贴片电阻")
+
+
 class LabelExportTests(TestCase):
     """Excel 导出：登录校验、筛选条件、权限范围与文件格式。"""
 

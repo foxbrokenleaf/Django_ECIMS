@@ -6,6 +6,7 @@ app_name = "components"
 
 urlpatterns = [
     path("", views.component_list, name="component_list"),
+    path("dashboard/", views.component_dashboard, name="dashboard"),
     path("create/", views.component_create, name="component_create"),
     path("import/", views.component_import, name="component_import"),
     path(

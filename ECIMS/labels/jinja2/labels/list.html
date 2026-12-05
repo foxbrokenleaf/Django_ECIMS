@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block title %}导出/打印列表 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('labels:home') }}" class="text-decoration-none">标签打印</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">导出/打印列表</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-list-check text-primary me-2"></i>导出/打印列表
+        </h1>
+        <p class="text-muted small mb-0">
+            共 {{ total_count }} 个元件；可从库存页逐条或批量加入，然后统一导出 Excel 或打印标签
+        </p>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url('labels:home') }}" class="btn btn-light border">
+            <i class="bi bi-arrow-left me-1"></i> 返回库存
+        </a>
+    </div>
+</div>
+
+{% if not components %}
+<div class="card border-0 shadow-sm">
+    <div class="card-body text-center text-muted py-5">
+        <i class="bi bi-list-check display-4 d-block mb-3 opacity-50"></i>
+        <p class="mb-2">列表还是空的</p>
+        <a href="{{ url('labels:home') }}" class="btn btn-sm btn-primary">
+            去库存页添加元件
+        </a>
+    </div>
+</div>
+{% else %}
+
+<form method="post" action="{{ url('labels:print') }}" id="listPrintForm">
+    {{ csrf_input }}
+    {% for component in components %}
+    <input type="hidden" name="component" value="{{ component.pk }}">
+    {% endfor %}
+
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-header bg-white py-3 fw-semibold">
+            <i class="bi bi-sliders text-primary me-2"></i>打印设置
+        </div>
+        <div class="card-body">
+            <div class="row g-3 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-1" for="id_template">标签模板</label>
+                    <select class="form-select" id="id_template" name="template" required>
+                        {% for t in templates %}
+                        <option value="{{ t.pk }}" data-default-copies="{{ t.default_copies }}"
+                                {% if default_template and t.pk == default_template.pk %}selected{% endif %}>
+                            {{ t.name }}（{{ t.width_mm }}×{{ t.height_mm }}mm）
+                        </option>
+                        {% else %}
+                        <option value="">暂无可用模板</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-1" for="id_copies">每个元件份数</label>
+                    <input type="number" class="form-control" id="id_copies" name="copies"
+                           min="1" max="{{ form.copies.field.max_value }}"
+                           value="{{ form.copies.value() or 1 }}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-1" for="id_printer">打印机</label>
+                    <select class="form-select" id="id_printer" name="printer"
+                            data-printers-url="{{ url('labels:printers') }}"
+                            data-default-printer="{{ printer_info.default_printer }}">
+                        <option value="">自动选择默认打印机</option>
+                        {% for p in printer_info.printers %}
+                        <option value="{{ p.key }}" {% if p.key == printer_info.default_printer %}selected{% endif %}>
+                            {{ p.name }}（{{ p.type_label }}）
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <div class="small text-muted mb-1">打印服务</div>
+                    <div class="small {% if printer_info.service_available %}text-success{% else %}text-danger{% endif %}">
+                        {% if printer_info.service_available %}
+                        <i class="bi bi-check-circle me-1"></i>{{ printer_info.default_printer_name or '就绪' }}
+                        {% else %}
+                        <i class="bi bi-exclamation-triangle me-1"></i>未连接
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="col-md-2 text-md-end">
+                    <button type="submit" class="btn btn-primary w-100"
+                            {% if not templates %}disabled{% endif %}>
+                        <i class="bi bi-printer me-1"></i>打印列表
+                    </button>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <button type="submit" formaction="{{ url('labels:export_components') }}"
+                        formmethod="post" formnovalidate
+                        name="export_selected" value="1"
+                        class="btn btn-outline-success">
+                    <i class="bi bi-file-earmark-excel me-1"></i>导出列表 Excel
+                </button>
+                <button type="submit" formaction="{{ url('labels:list_clear') }}"
+                        formmethod="post" formnovalidate
+                        class="btn btn-light border text-danger"
+                        onclick="return confirm('确认清空整个列表？');">
+                    <i class="bi bi-trash3 me-1"></i>清空列表
+                </button>
+            </div>
+            {% if not printer_info.service_available %}
+            <div class="alert alert-warning mt-3 mb-0 py-2 small">
+                <i class="bi bi-exclamation-triangle me-1"></i>
+                {{ printer_info.error or '打印助手不可用，导出 Excel 不受影响。' }}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white py-3 fw-semibold">
+            <i class="bi bi-box-seam text-primary me-2"></i>列表元件
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr class="table-light">
+                        <th class="ps-4">元件</th>
+                        <th>品类</th>
+                        <th>库存</th>
+                        <th>存放位置</th>
+                        <th class="text-end pe-4">操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for component in components %}
+                    <tr>
+                        <td class="ps-4">
+                            <a href="{{ url('components:component_detail', component.pk) }}"
+                               class="text-decoration-none fw-medium text-dark">{{ component.name }}</a>
+                            <div class="text-muted small">
+                                <code>{{ component.model_number }}</code>
+                                {% if component.manufacturer %} · {{ component.manufacturer }}{% endif %}
+                            </div>
+                        </td>
+                        <td class="small text-muted">{{ component.category.full_path }}</td>
+                        <td>{{ stock_badge(component) }}</td>
+                        <td class="small text-muted">{{ component.storage_location|default("—", true) }}</td>
+                        <td class="text-end pe-4">
+                            <button type="submit" formaction="{{ url('labels:list_remove') }}"
+                                    formmethod="post" formnovalidate
+                                    name="remove_component" value="{{ component.pk }}"
+                                    class="btn btn-sm btn-light border text-danger">
+                                <i class="bi bi-x-lg me-1"></i>移除
+                            </button>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</form>
+
+{% endif %}
+
+{% endblock %}
+
+{% block extra_js %}
+{% include "labels/_printer_script.html" %}
+{% endblock %}

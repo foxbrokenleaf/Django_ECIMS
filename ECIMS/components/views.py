@@ -1,9 +1,12 @@
 # Create your views here.
+import json
+from decimal import Decimal
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -20,6 +23,7 @@ from .importers import (
 from .models import (
     Category,
     Component,
+    StockRecord,
     category_subtree_ids,
     component_keyword_q,
 )
@@ -33,6 +37,95 @@ from .services import (
 )
 
 PAGE_SIZE = 20
+
+
+@login_required
+def component_dashboard(request):
+    """库存图表：总量、元件数、低库存、品类/安装方式分布等。"""
+    active = Component.objects.filter(is_active=True)
+    total_components = active.count()
+    total_stock = active.aggregate(
+        total=Sum("stock_quantity"),
+    )["total"] or 0
+    low_stock_count = active.filter(
+        stock_quantity__lte=F("safety_stock"),
+    ).count()
+    normal_stock_count = max(total_components - low_stock_count, 0)
+    stock_value = sum(
+        (
+            component.stock_quantity * component.reference_price
+            for component in active.only("stock_quantity", "reference_price")
+        ),
+        Decimal("0.00"),
+    )
+
+    mount_labels = dict(Component.MountType.choices)
+    mount_stats = []
+    for row in (
+        active.values("mount_type")
+        .annotate(count=Count("pk"), stock=Sum("stock_quantity"))
+        .order_by("-count")
+    ):
+        mount_stats.append({
+            "label": mount_labels.get(row["mount_type"], row["mount_type"]),
+            "count": row["count"],
+            "stock": row["stock"] or 0,
+        })
+
+    category_stats = list(
+        Category.objects.filter(is_active=True)
+        .annotate(
+            component_count=Count(
+                "components",
+                filter=Q(components__is_active=True),
+            ),
+        )
+        .filter(component_count__gt=0)
+        .order_by("-component_count", "name")[:10]
+    )
+    top_stock = list(active.order_by("-stock_quantity")[:10])
+
+    chart_data = {
+        "category": {
+            "labels": [category.full_path for category in category_stats],
+            "values": [category.component_count for category in category_stats],
+        },
+        "mount": {
+            "labels": [row["label"] for row in mount_stats],
+            "values": [row["count"] for row in mount_stats],
+        },
+        "status": {
+            "labels": ["低库存", "正常"],
+            "values": [low_stock_count, normal_stock_count],
+        },
+        "top_stock": {
+            "labels": [
+                f"{component.name}（{component.model_number}）"
+                for component in top_stock
+            ],
+            "values": [component.stock_quantity for component in top_stock],
+        },
+    }
+    chart_data_json = (
+        json.dumps(chart_data, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+    return render(request, "components/dashboard.html", {
+        "total_components": total_components,
+        "total_stock": total_stock,
+        "low_stock_count": low_stock_count,
+        "normal_stock_count": normal_stock_count,
+        "category_count": Category.objects.filter(is_active=True).count(),
+        "stock_value": stock_value,
+        "stock_record_count": StockRecord.objects.count(),
+        "mount_stats": mount_stats,
+        "category_stats": category_stats,
+        "top_stock": top_stock,
+        "chart_data_json": chart_data_json,
+    })
 
 
 @login_required

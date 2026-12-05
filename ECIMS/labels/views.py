@@ -20,6 +20,8 @@ from django.core.paginator import Paginator
 from django.db.models import F
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from components.models import Category, Component
@@ -34,6 +36,13 @@ from .forms import LabelPrintSettingsForm, LabelTemplateForm
 from .models import LabelPrintRecord, LabelTemplate
 from .queries import filter_components as _filter_components
 from .queries import filter_print_records as _filter_print_records
+from .selection import (
+    add_to_list,
+    clear_list,
+    get_list_components,
+    get_list_count,
+    remove_from_list,
+)
 from .services import (
     MAX_LABELS,
     build_label_layout,
@@ -76,7 +85,88 @@ def home(request):
         "form": form,
         "printer_info": printer_info,
         "max_labels": MAX_LABELS,
+        "label_list_count": get_list_count(request),
     })
+
+
+def _safe_next(request, default="labels:home"):
+    target = request.POST.get("next") or ""
+    if target and url_has_allowed_host_and_scheme(
+        target,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return target
+    return reverse(default)
+
+
+def _label_list_context(request):
+    components = get_list_components(request)
+    printer_info = list_printers()
+    templates = LabelTemplate.objects.filter(is_active=True)
+    default_template = LabelTemplate.get_default()
+    form = LabelPrintSettingsForm(
+        printers=printer_info["printers"],
+        initial={
+            "template": default_template,
+            "copies": default_template.default_copies if default_template else 1,
+            "printer": printer_info["default_printer"],
+        },
+    )
+    return {
+        "components": components,
+        "total_count": len(components),
+        "templates": templates,
+        "default_template": default_template,
+        "form": form,
+        "printer_info": printer_info,
+        "max_labels": MAX_LABELS,
+        "label_list_count": len(components),
+    }
+
+
+@login_required
+def label_list(request):
+    """导出/打印列表：session 中保存的元件清单。"""
+    return render(request, "labels/list.html", _label_list_context(request))
+
+
+@login_required
+@require_POST
+def label_list_add(request):
+    single = request.POST.get("add_component")
+    if single:
+        values = [single]
+    else:
+        values = request.POST.getlist("component")
+
+    added, skipped = add_to_list(request, values)
+    if added:
+        messages.success(request, f"已加入 {added} 个元件到导出/打印列表。")
+    if skipped:
+        messages.warning(
+            request,
+            f"{skipped} 个元件已在列表中、已停用或列表已满（最多 500 个），已跳过。",
+        )
+    if not added and not skipped:
+        messages.warning(request, "请先勾选需要加入列表的元件。")
+    return redirect(_safe_next(request))
+
+
+@login_required
+@require_POST
+def label_list_remove(request):
+    if remove_from_list(request, request.POST.get("remove_component")):
+        messages.success(request, "已从列表中移除。")
+    return redirect("labels:list")
+
+
+@login_required
+@require_POST
+def label_list_clear(request):
+    clear_list(request)
+    messages.success(request, "导出/打印列表已清空。")
+    return redirect("labels:list")
 
 
 def _is_dual_export(request):
