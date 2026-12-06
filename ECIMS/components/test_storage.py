@@ -261,6 +261,36 @@ class StorageContainerTests(TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][headers.index("元件名称")], "贴片电阻")
 
+    def test_export_all_containers(self):
+        first = StorageContainer.objects.create(
+            name="全部导出 A", storage_grid="A-01",
+        )
+        second = StorageContainer.objects.create(
+            name="全部导出 B", storage_grid="B-01",
+        )
+        StorageContainer.objects.create(name="空容器")
+        self.component.storage_container = first
+        self.other.storage_container = second
+        self.component.save(update_fields=["storage_container"])
+        self.other.save(update_fields=["storage_container"])
+
+        response = self.client.get(reverse("components:storage_export_all"))
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content))
+        self.assertEqual(workbook.sheetnames, ["容器汇总", "全部存放元件"])
+
+        summary = workbook["容器汇总"]
+        summary_rows = list(summary.iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(summary_rows), 3)
+        self.assertIn("空容器", [row[1] for row in summary_rows])
+        self.assertIn("全部导出 A", [row[1] for row in summary_rows])
+
+        detail = workbook["全部存放元件"]
+        detail_rows = list(detail.iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(detail_rows), 2)
+        containers = {row[1] for row in detail_rows}
+        self.assertEqual(containers, {"全部导出 A", "全部导出 B"})
+
     def test_workspace_requires_login(self):
         self.client.logout()
         response = self.client.get(reverse("components:storage_workspace"))

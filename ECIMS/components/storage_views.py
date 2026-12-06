@@ -19,7 +19,10 @@ from .models import (
     category_subtree_ids,
     component_keyword_q,
 )
-from .storage_exports import storage_export_response
+from .storage_exports import (
+    all_storage_export_response,
+    storage_export_response,
+)
 
 PAGE_SIZE = 20
 
@@ -225,6 +228,24 @@ def storage_workspace(request):
         "right_total": right_qs.count(),
     })
     return render(request, "storage/workspace.html", context)
+
+
+@login_required
+def storage_export_all(request):
+    """导出全部容器汇总和全部已存放元件。"""
+    containers = StorageContainer.objects.annotate(
+        component_count=Count(
+            "components", filter=Q(components__is_active=True),
+        ),
+    ).order_by("name")
+    components = (
+        Component.objects.filter(
+            is_active=True, storage_container__isnull=False,
+        )
+        .select_related("category", "storage_container")
+        .order_by("storage_container__name", "category__name", "name")
+    )
+    return all_storage_export_response(containers, components)
 
 
 @login_required

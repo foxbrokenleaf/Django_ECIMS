@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（331 个用例）
+# 跑全部测试（332 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -306,6 +306,7 @@ TEMPLATES = [
 | GET | `/components/storage/search/` | `components:storage_container_search` | 登录；容器自动补全 JSON |
 | POST | `/components/storage/assign/` | `components:storage_assign` | 登录；移入/移出元件 |
 | GET | `/components/storage/<int:pk>/export/` | `components:storage_export` | 登录；导出容器存放清单 xlsx |
+| GET | `/components/storage/export/` | `components:storage_export_all` | 登录；导出全部容器汇总与元件 |
 | GET | `/components/storage/containers/` | `components:storage_container_list` | 登录；容器 CRUD |
 | GET/POST | `/components/storage/containers/create/` | `components:storage_container_create` | 登录 |
 | GET/POST | `/components/storage/containers/<int:pk>/edit/` | `components:storage_container_edit` | 登录 |
@@ -1704,7 +1705,9 @@ def generate_category_code():
   `Component.storage_location`；
 - 删除容器只解除元件关联，不删除元件；
 - 容器工作台和容器列表都支持导出 Excel；
-  - 工作台「导出 Excel」按当前右侧筛选导出；
+  - 页面顶部「导出全部容器」：生成两个工作表
+    「容器汇总」（含空容器）和「全部存放元件」；
+  - 工作台「导出 Excel」按当前右侧筛选导出单个容器；
   - 列包含存放容器、存储格、元件、型号、品类、末端品类名、描述、
     封装、库存、安全库存、单位、存放位置、更新时间、UID；
   - 实现：`components/storage_exports.py`；
@@ -1746,7 +1749,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**331 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**332 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1899,7 +1902,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 批量在指定品类下新增子品类；
 - 元件 CRUD（列表/网格、搜索、详情、扫码、新增、编辑、删除、初始入库）；
 - 品类新增/编辑页支持上级品类动态搜索，编辑页为卡片式布局；
-- 存放管理：容器 CRUD、UUID、容器搜索、左右分栏元件移入/移出、导出 Excel；
+- 存放管理：容器 CRUD、UUID、容器搜索、左右分栏元件移入/移出、导出单个/全部容器 Excel；
 - 品类管理/品类树：列表可展开收起、树形图、名称过滤；
 - 元件管理/标签打印筛选：关键词多词逻辑与、品类动态搜索；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
@@ -1947,7 +1950,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
 | `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
 | `components/storage_views.py` | 存放容器 CRUD、搜索、元件移入/移出 |
-| `components/storage_exports.py` | 容器存放清单 Excel 导出 |
+| `components/storage_exports.py` | 容器/全部存放清单 Excel 导出 |
 | `components/test_storage.py` | 存放管理测试 |
 | `boms/importers.py` | BOM 解析、元件匹配、模板生成 |
 | `boms/xml_importers.py` | XML 结构识别、字段映射、XML 导入 |
