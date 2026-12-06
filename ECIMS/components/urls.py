@@ -43,6 +43,11 @@ urlpatterns = [
         name="storage_assign",
     ),
     path(
+        "storage/<int:pk>/export/",
+        storage_views.storage_export,
+        name="storage_export",
+    ),
+    path(
         "storage/containers/",
         storage_views.storage_container_list,
         name="storage_container_list",

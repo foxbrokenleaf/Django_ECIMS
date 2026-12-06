@@ -1,8 +1,11 @@
 """存放管理测试：容器 CRUD、搜索与元件分配。"""
 
+from io import BytesIO
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from openpyxl import load_workbook
 
 from .models import Category, Component, StorageContainer
 
@@ -218,6 +221,45 @@ class StorageContainerTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.component.refresh_from_db()
         self.assertEqual(self.component.storage_container, container)
+
+    def test_export_container_components(self):
+        container = StorageContainer.objects.create(
+            name="导出容器", storage_grid="E柜-01",
+        )
+        self.component.storage_container = container
+        self.component.save(update_fields=["storage_container"])
+
+        response = self.client.get(
+            reverse("components:storage_export", args=[container.pk]),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("spreadsheetml", response["Content-Type"])
+        sheet = load_workbook(BytesIO(response.content)).active
+        headers = [cell.value for cell in sheet[1]]
+        self.assertIn("存放容器", headers)
+        self.assertIn("存储格", headers)
+        rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][headers.index("存放容器")], "导出容器")
+        self.assertEqual(rows[0][headers.index("存储格")], "E柜-01")
+        self.assertEqual(rows[0][headers.index("元件名称")], "贴片电阻")
+
+    def test_export_container_honours_right_filter(self):
+        container = StorageContainer.objects.create(name="筛选导出容器")
+        self.component.storage_container = container
+        self.other.storage_container = container
+        self.component.save(update_fields=["storage_container"])
+        self.other.save(update_fields=["storage_container"])
+
+        response = self.client.get(
+            reverse("components:storage_export", args=[container.pk]),
+            {"right_package": "0603"},
+        )
+        sheet = load_workbook(BytesIO(response.content)).active
+        headers = [cell.value for cell in sheet[1]]
+        rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][headers.index("元件名称")], "贴片电阻")
 
     def test_workspace_requires_login(self):
         self.client.logout()

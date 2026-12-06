@@ -74,6 +74,11 @@
             <code class="small ms-2">{{ container.uid }}</code>
         </div>
         <div class="d-flex gap-2">
+            {% set export_query = querystring(lpage=None, rpage=None, left_q=None, left_package=None, left_category=None) %}
+            <a href="{{ url('components:storage_export', container.pk) }}{% if export_query %}?{{ export_query }}{% endif %}"
+               class="btn btn-sm btn-outline-success">
+                <i class="bi bi-file-earmark-excel"></i> 导出 Excel
+            </a>
             <a href="{{ url('components:storage_container_edit', container.pk) }}"
                class="btn btn-sm btn-light border">
                 <i class="bi bi-pencil"></i> 编辑容器

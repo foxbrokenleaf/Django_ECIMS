@@ -19,6 +19,7 @@ from .models import (
     category_subtree_ids,
     component_keyword_q,
 )
+from .storage_exports import storage_export_response
 
 PAGE_SIZE = 20
 
@@ -224,6 +225,20 @@ def storage_workspace(request):
         "right_total": right_qs.count(),
     })
     return render(request, "storage/workspace.html", context)
+
+
+@login_required
+def storage_export(request, pk):
+    """导出当前容器中（可按右侧筛选）的存放元件。"""
+    container = get_object_or_404(StorageContainer, pk=pk)
+    components = _component_filters(
+        Component.objects.filter(
+            is_active=True, storage_container=container,
+        ).select_related("category"),
+        request.GET,
+        "right",
+    )
+    return storage_export_response(container, components)
 
 
 @login_required
