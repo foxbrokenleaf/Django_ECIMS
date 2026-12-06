@@ -110,6 +110,10 @@
     {% endif %}
   </ul>
 </nav>
+<div class="d-flex justify-content-center mt-2">
+  {% set page_param = 'page' %}
+  {% include "components/_page_jump.html" %}
+</div>
 {% endif %}
 
 {# 新建 Modal #}

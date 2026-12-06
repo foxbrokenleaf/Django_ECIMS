@@ -8,6 +8,7 @@
     .storage-transfer { min-width: 88px; }
     .storage-transfer .btn { width: 100%; }
     .storage-filter .form-control, .storage-filter .form-select { font-size: .85rem; }
+    .storage-left-row { cursor: pointer; }
 </style>
 {% endblock %}
 
@@ -19,7 +20,7 @@
             <i class="bi bi-archive text-primary me-2"></i>存放管理
         </h1>
         <p class="text-muted small mb-0">
-            选择存放容器，把左侧库存元件移入右侧；支持单个或全部移动
+            选择存放容器，把左侧库存元件移入右侧；支持勾选、全部移动，也可双击左侧元件快速放入
         </p>
     </div>
     <div class="d-flex gap-2">
@@ -32,7 +33,7 @@
     </div>
 </div>
 
-<div class="card border-0 shadow-sm mb-3">
+<div class="card border-0 shadow-sm mb-3 overflow-visible">
     <div class="card-body py-3">
         <label class="form-label small text-muted mb-1">存放容器</label>
         <div class="row g-2 align-items-center">
@@ -156,7 +157,8 @@
                         </thead>
                         <tbody>
                             {% for component in left_page %}
-                            <tr>
+                            <tr class="storage-left-row" data-component-id="{{ component.pk }}"
+                                title="双击把该元件放入当前容器">
                                 <td>
                                     <input type="checkbox" class="form-check-input"
                                            name="left_ids" value="{{ component.pk }}">
@@ -190,6 +192,11 @@
                         {% if left_page.has_next() %}
                         <a href="?{{ querystring(lpage=left_page.next_page_number(), rpage=None) }}">下一页</a>
                         {% endif %}
+                    </div>
+                    <div class="d-flex justify-content-center mt-2">
+                        {% set page_obj = left_page %}
+                        {% set page_param = 'lpage' %}
+                        {% include "components/_page_jump.html" %}
                     </div>
                 </div>
                 {% endif %}
@@ -276,6 +283,11 @@
                         <a href="?{{ querystring(rpage=right_page.next_page_number(), lpage=None) }}">下一页</a>
                         {% endif %}
                     </div>
+                    <div class="d-flex justify-content-center mt-2">
+                        {% set page_obj = right_page %}
+                        {% set page_param = 'rpage' %}
+                        {% include "components/_page_jump.html" %}
+                    </div>
                 </div>
                 {% endif %}
             </div>
@@ -283,6 +295,30 @@
     </div>
 </form>
 
+{% endif %}
+
+{% if container %}
+<form id="singleMoveForm" method="post"
+      action="{{ url('components:storage_assign') }}" class="d-none">
+    {{ csrf_input }}
+    <input type="hidden" name="container" value="{{ container.pk }}">
+    <input type="hidden" name="action" value="move_single">
+    <input type="hidden" name="component_id" id="singleMoveComponentId">
+</form>
+
+<script>
+(function () {
+    const form = document.getElementById("singleMoveForm");
+    const input = document.getElementById("singleMoveComponentId");
+    if (!form || !input) return;
+    document.querySelectorAll(".storage-left-row[data-component-id]").forEach(function (row) {
+        row.addEventListener("dblclick", function () {
+            input.value = row.dataset.componentId;
+            form.submit();
+        });
+    });
+})();
+</script>
 {% endif %}
 
 {% endblock %}

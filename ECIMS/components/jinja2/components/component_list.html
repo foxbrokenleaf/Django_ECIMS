@@ -48,7 +48,7 @@
     {% endif %}
 </div>
 
-<div class="card border-0 shadow-sm">
+<div class="card border-0 shadow-sm overflow-visible">
     <!-- 筛选 -->
     <div class="card-header bg-white border-bottom py-3">
         <form method="get" class="row g-2 align-items-end">
@@ -264,6 +264,7 @@
     <!-- 分页 -->
     {% if is_paginated %}
     <div class="card-footer bg-white border-top py-3">
+        <div class="d-flex flex-wrap justify-content-center align-items-center gap-3">
         <nav>
             <ul class="pagination pagination-sm justify-content-center mb-0">
                 {% if page_obj.has_previous() %}
@@ -297,6 +298,9 @@
                 {% endif %}
             </ul>
         </nav>
+        {% set page_param = 'page' %}
+        {% include "components/_page_jump.html" %}
+        </div>
     </div>
     {% endif %}
 </div>

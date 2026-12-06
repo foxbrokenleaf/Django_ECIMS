@@ -3,17 +3,18 @@
 
 {% block content %}
 
-<!-- 页头 -->
-<div class="page-header d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
     <div>
         <h1 class="h4 mb-1 fw-semibold">
             <i class="bi bi-diagram-3 text-primary me-2"></i>品类管理
         </h1>
-        <p class="text-muted small mb-0">管理电子元件的分类层级，支持多级嵌套</p>
+        <p class="text-muted small mb-0">
+            以树状方式管理品类层级；输入品类名称可过滤匹配节点及其上级路径
+        </p>
     </div>
     <div class="d-flex gap-2">
         <a href="{{ url('components:category_tree') }}" class="btn btn-light border">
-            <i class="bi bi-diagram-2 me-1"></i> 树状视图
+            <i class="bi bi-diagram-2 me-1"></i> 品类树
         </a>
         {% if user.is_superuser %}
         <a href="{{ url('components:category_bulk_create') }}" class="btn btn-light border">
@@ -26,138 +27,86 @@
     </div>
 </div>
 
-<!-- 数据卡片 -->
 <div class="card border-0 shadow-sm">
-    <!-- 卡片头部：搜索 + 统计 -->
-    <div class="card-header bg-white border-bottom py-3">
+    <div class="card-header bg-white py-3">
         <div class="row g-2 align-items-center">
             <div class="col-md-6">
-                <form method="get" class="position-relative">
-                    <i class="bi bi-search position-absolute text-muted"
-                       style="left: 12px; top: 50%; transform: translateY(-50%);"></i>
-                    <input type="text" name="q" class="form-control ps-5"
-                           placeholder="搜索名称或编码..."
-                           value="{{ request.GET.q|default('', true) }}">
+                <form method="get" class="d-flex gap-2">
+                    <input type="text" name="q" value="{{ keyword }}" class="form-control"
+                           placeholder="输入品类名称过滤...">
+                    <button type="submit" class="btn btn-primary">过滤</button>
+                    {% if keyword %}
+                    <a href="{{ url('components:category_list') }}" class="btn btn-light border">重置</a>
+                    {% endif %}
                 </form>
             </div>
             <div class="col-md-6 text-md-end">
-                <span class="text-muted small">
-                    共 <strong class="text-dark">{{ page_obj.paginator.count|default(categories|length, true) }}</strong> 条
-                </span>
+                <div class="d-flex justify-content-md-end align-items-center gap-2">
+                    <span class="text-muted small">
+                        共 <strong class="text-dark">{{ total_count }}</strong> 条
+                    </span>
+                    <button type="button" class="btn btn-sm btn-light border" id="expandAll">
+                        <i class="bi bi-arrows-expand"></i>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-light border" id="collapseAll">
+                        <i class="bi bi-arrows-collapse"></i>
+                    </button>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- 表格 -->
-    <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0">
-            <thead>
-                <tr class="table-light">
-                    <th class="ps-4" style="width: 250px;">编码</th>
-                    <th>名称</th>
-                    <th style="width: 200px;">上级品类</th>
-                    <th style="width: 160px;">创建时间</th>
-                    <th class="text-end pe-4" style="width: 140px;">操作</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for c in categories %}
-                <tr>
-                    <td class="ps-4">
-                        {% if c.code %}
-                            <code class="text-primary bg-primary-subtle px-2 py-1 rounded small"
-                                  title="{{ c.code }}">
-                                {{ c.code }}
-                            </code>
-                        {% else %}
-                            <span class="text-muted">—</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        <a href="{{ url('components:category_detail', c.pk) }}"
-                           class="text-decoration-none fw-medium text-dark">
-                            {{ c.name }}
-                        </a>
-                    </td>
-                    <td>
-                        {% if c.parent %}
-                            <span class="badge bg-light text-dark border">
-                                <i class="bi bi-arrow-return-right me-1"></i>{{ c.parent.name }}
-                            </span>
-                        {% else %}
-                            <span class="text-muted small">顶级品类</span>
-                        {% endif %}
-                    </td>
-                    <td class="text-muted small">
-                        {{ c.created_at|date("Y-m-d H:i") }}
-                    </td>
-                    <td class="text-end pe-4">
-                        <a href="{{ url('components:category_edit', c.pk) }}"
-                           class="btn btn-sm btn-light border" title="编辑">
-                            <i class="bi bi-pencil"></i>
-                        </a>
-                        <a href="{{ url('components:category_delete', c.pk) }}"
-                           class="btn btn-sm btn-light border text-danger" title="删除">
-                            <i class="bi bi-trash"></i>
-                        </a>
-                    </td>
-                </tr>
-                {% else %}
-                <tr>
-                    <td colspan="5" class="text-center py-5">
-                        <div class="text-muted">
-                            <i class="bi bi-inbox display-4 d-block mb-3 opacity-50"></i>
-                            <p class="mb-2">还没有品类数据</p>
-                            {% if user.is_superuser %}
-                            <a href="{{ url('components:category_create') }}"
-                               class="btn btn-sm btn-primary">
-                                <i class="bi bi-plus-lg"></i> 创建第一个品类
-                            </a>
-                            {% endif %}
-                        </div>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+    <div class="card-body">
+        {% if roots %}
+            {% include "components/_category_tree_list.html" %}
+        {% else %}
+            <div class="text-center text-muted py-5">
+                <i class="bi bi-inbox display-4 d-block mb-3 opacity-50"></i>
+                <p class="mb-2">{% if keyword %}没有匹配的品类{% else %}还没有品类数据{% endif %}</p>
+                {% if user.is_superuser and not keyword %}
+                <a href="{{ url('components:category_create') }}" class="btn btn-sm btn-primary">
+                    <i class="bi bi-plus-lg"></i> 创建第一个品类
+                </a>
+                {% endif %}
+            </div>
+        {% endif %}
     </div>
 
-    <!-- 分页 -->
     {% if is_paginated %}
     <div class="card-footer bg-white border-top py-3">
-        <nav>
-            <ul class="pagination pagination-sm justify-content-center mb-0">
-                {% if page_obj.has_previous() %}
+        <div class="d-flex flex-wrap justify-content-center align-items-center gap-3">
+            <nav>
+                <ul class="pagination pagination-sm mb-0">
+                    {% if page_obj.has_previous() %}
                     <li class="page-item">
                         <a class="page-link" href="?{{ querystring(page=page_obj.previous_page_number()) }}">
                             <i class="bi bi-chevron-left"></i>
                         </a>
                     </li>
-                {% else %}
+                    {% else %}
                     <li class="page-item disabled">
                         <span class="page-link"><i class="bi bi-chevron-left"></i></span>
                     </li>
-                {% endif %}
-
-                <li class="page-item active">
-                    <span class="page-link">
-                        {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}
-                    </span>
-                </li>
-
-                {% if page_obj.has_next() %}
+                    {% endif %}
+                    <li class="page-item active">
+                        <span class="page-link">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+                    </li>
+                    {% if page_obj.has_next() %}
                     <li class="page-item">
                         <a class="page-link" href="?{{ querystring(page=page_obj.next_page_number()) }}">
                             <i class="bi bi-chevron-right"></i>
                         </a>
                     </li>
-                {% else %}
+                    {% else %}
                     <li class="page-item disabled">
                         <span class="page-link"><i class="bi bi-chevron-right"></i></span>
                     </li>
-                {% endif %}
-            </ul>
-        </nav>
+                    {% endif %}
+                </ul>
+            </nav>
+            {% set page_param = 'page' %}
+            {% include "components/_page_jump.html" %}
+        </div>
     </div>
     {% endif %}
 </div>

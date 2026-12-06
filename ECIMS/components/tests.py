@@ -327,6 +327,8 @@ class CategoryListViewTests(TestCase):
         self.assertIn('共 <strong class="text-dark">25</strong> 条', html)
         self.assertIn("1 / 2", html)
         self.assertEqual(count_action(html, "编辑"), 20)
+        self.assertContains(response, 'name="page"')
+        self.assertContains(response, "跳转")
         # 侧边栏由 nav_active('components:category') 高亮
         self.assertIn(b"nav-link active", response.content)
 
@@ -889,6 +891,8 @@ class ComponentViewTests(TestCase):
         self.assertContains(response, "q=")
         self.assertNotContains(response, "&amp;page=1")
         self.assertContains(response, "page=1")
+        self.assertContains(response, 'name="page"')
+        self.assertContains(response, "跳转")
 
 
     # ---- 新增 / 编辑 / 删除 ----

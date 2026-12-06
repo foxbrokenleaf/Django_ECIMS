@@ -269,6 +269,14 @@ def storage_assign(request):
             ).update(
                 storage_container=container, storage_location=location,
             )
+    elif action == "move_single":
+        component_id = (request.POST.get("component_id") or "").strip()
+        if component_id.isdigit():
+            count = Component.objects.filter(
+                pk=int(component_id), is_active=True,
+            ).update(
+                storage_container=container, storage_location=location,
+            )
     elif action == "move_all":
         count = left_qs.update(
             storage_container=container, storage_location=location,
@@ -294,7 +302,7 @@ def storage_assign(request):
                 pk__in=right_ids, storage_location__in=locations,
             ).update(storage_location="")
 
-    if action in ("move_selected", "move_all"):
+    if action in ("move_selected", "move_single", "move_all"):
         messages.success(request, f"已放入容器：{count} 个元件。")
     elif action in ("remove_selected", "remove_all"):
         messages.success(request, f"已从容器移出：{count} 个元件。")

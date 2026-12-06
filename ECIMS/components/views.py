@@ -128,17 +128,88 @@ def component_dashboard(request):
     })
 
 
+def _category_tree_roots(keyword=""):
+    """构建品类树；可按名称过滤，只保留匹配节点及其祖先。"""
+    categories = list(
+        Category.objects.filter(is_active=True)
+        .select_related("parent")
+        .annotate(
+            component_count=Count(
+                "components",
+                filter=Q(components__is_active=True),
+            ),
+        )
+        .order_by("name")
+    )
+    by_id = {category.pk: category for category in categories}
+
+    keyword = (keyword or "").strip().lower()
+    if keyword:
+        visible_ids = set()
+        for category in categories:
+            if keyword not in category.name.lower():
+                continue
+            node = category
+            while node is not None and node.pk not in visible_ids:
+                visible_ids.add(node.pk)
+                node = by_id.get(node.parent_id)
+        categories = [
+            category for category in categories
+            if category.pk in visible_ids
+        ]
+
+    children_map = {}
+    for category in categories:
+        children_map.setdefault(category.parent_id, []).append(category)
+
+    def build_node(category, ancestors):
+        if category.pk in ancestors:
+            return None
+        node = {
+            "category": category,
+            "component_count": category.component_count,
+            "children": [],
+        }
+        for child in children_map.get(category.pk, []):
+            child_node = build_node(child, ancestors | {category.pk})
+            if child_node is not None:
+                node["children"].append(child_node)
+        return node
+
+    roots = [
+        build_node(category, frozenset())
+        for category in children_map.get(None, [])
+    ]
+    roots = [node for node in roots if node is not None]
+
+    shown_ids = set()
+
+    def mark(nodes):
+        for node in nodes:
+            shown_ids.add(node["category"].pk)
+            mark(node["children"])
+
+    mark(roots)
+    for category in categories:
+        if category.pk not in shown_ids:
+            node = build_node(category, frozenset())
+            if node is not None:
+                roots.append(node)
+                mark([node])
+    return roots, categories
+
+
 @login_required
 def category_list(request):
-    qs = Category.objects.select_related("parent").filter(is_active=True)
-    keyword = request.GET.get("q")
-    if keyword:
-        qs = qs.filter(name__icontains=keyword)
-    page_obj = Paginator(qs, PAGE_SIZE).get_page(request.GET.get("page"))
+    keyword = (request.GET.get("q") or "").strip()
+    roots, categories = _category_tree_roots(keyword)
+    page_obj = Paginator(roots, PAGE_SIZE).get_page(request.GET.get("page"))
     return render(request, "components/category_list.html", {
-        "categories": page_obj,
+        "roots": page_obj,
         "page_obj": page_obj,
         "is_paginated": page_obj.has_other_pages(),
+        "total_count": len(categories),
+        "keyword": keyword,
     })
 
 
@@ -177,62 +248,13 @@ def category_search(request):
 
 @login_required
 def category_tree(request):
-    """品类树：一次展示完整层级，并提供增删改入口。"""
-    categories = list(
-        Category.objects.filter(is_active=True)
-        .select_related("parent")
-        .annotate(
-            component_count=Count(
-                "components",
-                filter=Q(components__is_active=True),
-            ),
-        )
-        .order_by("name")
-    )
-
-    children_map = {}
-    for category in categories:
-        children_map.setdefault(category.parent_id, []).append(category)
-
-    def build_node(category, ancestors):
-        if category.pk in ancestors:
-            return None
-        node = {
-            "category": category,
-            "component_count": category.component_count,
-            "children": [],
-        }
-        for child in children_map.get(category.pk, []):
-            child_node = build_node(child, ancestors | {category.pk})
-            if child_node is not None:
-                node["children"].append(child_node)
-        return node
-
-    roots = [
-        build_node(category, frozenset())
-        for category in children_map.get(None, [])
-    ]
-    roots = [node for node in roots if node is not None]
-
-    # 兼容历史脏数据：父品类已停用/不存在时，把节点作为根展示
-    shown_ids = set()
-
-    def mark(nodes):
-        for node in nodes:
-            shown_ids.add(node["category"].pk)
-            mark(node["children"])
-
-    mark(roots)
-    for category in categories:
-        if category.pk not in shown_ids:
-            node = build_node(category, frozenset())
-            if node is not None:
-                roots.append(node)
-                mark([node])
-
+    """品类树：以自上而下的树形图展示完整层级。"""
+    keyword = (request.GET.get("q") or "").strip()
+    roots, categories = _category_tree_roots(keyword)
     return render(request, "components/category_tree.html", {
         "roots": roots,
         "total_count": len(categories),
+        "keyword": keyword,
     })
 
 

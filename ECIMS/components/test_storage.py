@@ -63,6 +63,13 @@ class StorageContainerTests(TestCase):
         self.assertContains(response, container.name)
         self.assertContains(response, "B柜-02")
 
+    def test_container_list_has_page_jump(self):
+        for index in range(25):
+            StorageContainer.objects.create(name=f"分页容器 {index:02d}")
+        response = self.client.get(reverse("components:storage_container_list"))
+        self.assertContains(response, 'name="page"')
+        self.assertContains(response, "跳转")
+
     def test_container_search_endpoint(self):
         container = StorageContainer.objects.create(
             name="接口容器", storage_grid="C柜-03",
@@ -127,6 +134,22 @@ class StorageContainerTests(TestCase):
         self.assertContains(response, "库存元件")
         self.assertContains(response, "已存放元件")
 
+    def test_workspace_with_pagination_renders(self):
+        container = StorageContainer.objects.create(name="分页工作台")
+        for index in range(25):
+            Component.objects.create(
+                name=f"分页元件 {index:02d}",
+                model_number=f"PAGE-R-{index:02d}",
+                category=self.category,
+            )
+        response = self.client.get(
+            reverse("components:storage_workspace"),
+            {"container": container.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="lpage"')
+        self.assertContains(response, "跳转")
+
     def test_transfer_selected_and_remove(self):
         container = StorageContainer.objects.create(
             name="移动容器", storage_grid="D柜-01",
@@ -181,6 +204,20 @@ class StorageContainerTests(TestCase):
         )
         self.component.refresh_from_db()
         self.assertIsNone(self.component.storage_container_id)
+
+    def test_move_single_by_double_click_action(self):
+        container = StorageContainer.objects.create(name="双击容器")
+        response = self.client.post(
+            reverse("components:storage_assign"),
+            {
+                "container": container.pk,
+                "action": "move_single",
+                "component_id": self.component.pk,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.storage_container, container)
 
     def test_workspace_requires_login(self):
         self.client.logout()

@@ -103,6 +103,7 @@
     </div>
     {% if is_paginated %}
     <div class="card-footer bg-white py-3">
+        <div class="d-flex flex-wrap justify-content-center align-items-center gap-3">
         <nav>
             <ul class="pagination pagination-sm justify-content-center mb-0">
                 {% if page_obj.has_previous() %}
@@ -124,6 +125,9 @@
                 {% endif %}
             </ul>
         </nav>
+        {% set page_param = 'page' %}
+        {% include "components/_page_jump.html" %}
+        </div>
     </div>
     {% endif %}
 </div>

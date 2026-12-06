@@ -1,0 +1,42 @@
+{% if page_obj.paginator.num_pages > 1 %}
+<div class="d-flex align-items-center gap-1 page-jump"
+     data-page-param="{{ page_param }}"
+     data-page-max="{{ page_obj.paginator.num_pages }}">
+    <span class="small text-muted">跳至</span>
+    <input type="number" name="{{ page_param }}" min="1"
+           max="{{ page_obj.paginator.num_pages }}"
+           value="{{ page_obj.number }}" class="form-control form-control-sm"
+           style="width: 76px;">
+    <span class="small text-muted">/ {{ page_obj.paginator.num_pages }} 页</span>
+    <button type="button" class="btn btn-sm btn-light border">跳转</button>
+</div>
+<script>
+(function () {
+    document.querySelectorAll(".page-jump").forEach(function (box) {
+        if (box.dataset.bound === "1") return;
+        box.dataset.bound = "1";
+        const input = box.querySelector("input");
+        const button = box.querySelector("button");
+        if (!input || !button) return;
+
+        function go() {
+            let page = parseInt(input.value, 10);
+            const max = parseInt(box.dataset.pageMax, 10) || 1;
+            if (!page || page < 1) page = 1;
+            if (page > max) page = max;
+            const url = new URL(window.location.href);
+            url.searchParams.set(box.dataset.pageParam, page);
+            window.location.href = url.toString();
+        }
+
+        button.addEventListener("click", go);
+        input.addEventListener("keydown", function (event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                go();
+            }
+        });
+    });
+})();
+</script>
+{% endif %}

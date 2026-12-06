@@ -1,4 +1,4 @@
-# ECIMS 开发与维护指南
+﻿# ECIMS 开发与维护指南
 
 > 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
 > 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（326 个用例）
+# 跑全部测试（329 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -1583,15 +1583,16 @@ def generate_category_code():
 - 测试通过 mock `_post_chat`，不会真实联网；
 - 上下文会包含 BOM 缺口；如需增加字段，改 `build_inventory_context()`。
 
-### 9.15 品类树
+### 9.15 品类管理列表与品类树
 
-- 页面：`/components/categories/tree/`，视图 `components:category_tree`；
-- 用 `ECIMS/components/views.py::category_tree()` 组装 `roots`，模板
-  `category_tree.html` 用 Jinja 宏递归渲染；
-- 每个节点可直接新增子品类（超级用户）、编辑、删除；
-- 有子品类的节点带折叠按钮，支持单节点收起/展开和「全部展开/全部收起」；
-- 文件位置：`components/jinja2/components/category_tree.html`；
-- 侧边栏「品类树」和品类列表/详情页都有入口；
+- **品类管理** `/components/categories/`：可展开/收起的列表视图，支持按品类名称过滤；
+  - 过滤时保留匹配节点的上级路径；
+  - 每个节点可直接新增子品类、编辑、删除；
+  - 按根节点分页，翻页时可输入页码直接跳转；
+  - 模板：`components/_category_tree_list.html`；
+- **品类树** `/components/categories/tree/`：自上而下的图形化树，根在上、子品类在下并用连线连接；
+  - 公共渲染：`components/_category_tree_visual.html`（Jinja 宏递归）；
+  - 有子品类的节点带折叠按钮，支持单节点收起/展开和「全部展开/全部收起」；
 - 编辑品类时会校验上级不能是自身或子品类，避免形成环。
 
 ### 9.16 Excel 导出：末端品类、时间筛选、多选
@@ -1696,11 +1697,26 @@ def generate_category_code():
   - 左侧「库存元件」按名称/型号、封装、品类筛选；
   - 右侧「已存放元件」同样可筛选；
   - 中间按钮：所选/全部移入，所选/全部移出；
+  - 双击左侧元件可快速放入当前容器（`move_single`）；
+- 顶部容器下拉使用 `overflow-visible` 卡片，避免下拉被卡片裁剪；
 - 转移逻辑：`storage_views.py::storage_assign()`，同时同步
   `Component.storage_location`；
 - 删除容器只解除元件关联，不删除元件；
 - 模板：`components/jinja2/storage/workspace.html`、`container_*.html`；
 - 测试：`components/test_storage.py`。
+
+### 9.24 分页页码跳转
+
+- 所有带「上一页/下一页」的列表都支持输入页码直接跳转：
+  - 元件管理；
+  - 品类管理；
+  - 存放容器列表、存放管理左右列表；
+  - 标签打印、打印历史；
+  - 入库/使用/报损申请列表；
+- 公共模板：`components/_page_jump.html`；
+- 不嵌套额外 form（存放管理整页本身是一个表单），通过 JS 读取当前 URL
+  查询参数后设置 `page` / `lpage` / `rpage` 并跳转；
+- 仍需保留上一页/下一页链接，并保留现有筛选参数。
 
 ---
 
@@ -1724,7 +1740,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**326 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**329 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1873,11 +1889,12 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 
 - Token 登录 / 退出 / 当前用户 / 个人中心概览；
 - 用户列表、创建普通用户/超级用户（超级用户）；
-- 品类 CRUD（列表、树状视图、详情、新增、编辑、删除，编码自动生成）；
+- 品类 CRUD（可展开列表 + 图形化品类树，名称过滤、编码自动生成）；
 - 批量在指定品类下新增子品类；
 - 元件 CRUD（列表/网格、搜索、详情、扫码、新增、编辑、删除、初始入库）；
 - 品类新增/编辑页支持上级品类动态搜索，编辑页为卡片式布局；
 - 存放管理：容器 CRUD、UUID、容器搜索、左右分栏元件移入/移出；
+- 品类管理/品类树：列表可展开收起、树形图、名称过滤；
 - 元件管理/标签打印筛选：关键词多词逻辑与、品类动态搜索；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
 - 库存流水与出入库/盘点登记；
