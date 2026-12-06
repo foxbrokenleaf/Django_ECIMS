@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（311 个用例）
+# 跑全部测试（316 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -282,7 +282,7 @@ TEMPLATES = [
 
 | 方法 | 路径 | 视图名 | 访问要求 |
 | --- | --- | --- | --- |
-| GET | `/components/` | `components:component_list` | 登录 |
+| GET | `/components/` | `components:component_list` | 登录；`?view=grid` 使用网格视图 |
 | GET | `/components/dashboard/` | `components:dashboard` | 登录；库存图表 |
 | GET/POST | `/components/create/` | `components:component_create` | 登录 + **超级用户** |
 | GET/POST | `/components/import/` | `components:component_import` | 登录 + **超级用户** |
@@ -1636,6 +1636,29 @@ def generate_category_code():
   `<script type="application/json">`；
 - 模板：`components/jinja2/components/dashboard.html`。
 
+### 9.21 品类编辑页与上级搜索
+
+- 页面：`/components/categories/create/`、`/components/categories/<id>/edit/`；
+- 模板：`components/jinja2/components/category_form.html`（Bootstrap 卡片式布局）；
+- 上级品类使用 `components/_category_parent_picker.html`：
+  - 输入关键词动态请求 `category_search`；
+  - 隐藏字段 `parent` 保存 ID，可见字段 `parent_path` 保存路径；
+  - 「无上级」按钮清空；
+- 编辑时搜索接口传 `exclude=<自身ID>`，会排除自身及全部子孙，避免形成环；
+- 服务端用 `_resolve_category_parent()` 统一解析 ID/路径，并再次做环校验；
+- 页面同时展示编码、完整路径、创建/更新时间等只读信息。
+
+### 9.22 元件网格视图
+
+- 元件管理页右上角提供列表/网格切换；
+- 网格地址：`/components/?view=grid`，其他筛选参数（`q`、`category`、
+  `mount_type`、`low_stock`）保持不变；
+- 每张卡片展示：元件图片（无图显示占位图标）、元件名称、封装，
+  并附带型号、库存徽章、编辑/详情入口；
+- 分页链接通过 `querystring()` 自动保留 `view=grid`；
+- 图片来自 `Component.image`，经 `/media/` 路由提供；
+- 模板：`components/jinja2/components/component_list.html`。
+
 ---
 
 ## 10. 测试与调试
@@ -1658,13 +1681,13 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**311 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**316 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `components/tests.py` | Jinja2 助手、品类/品类树、筛选（逻辑与/品类路径）、库存图表、增改删、库存登记、UID 行为 |
+| `components/tests.py` | Jinja2 助手、品类/品类树/编辑页、筛选（逻辑与/品类路径）、网格视图、库存图表、增改删、库存登记、UID 行为 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、筛选（逻辑与/品类路径）、导出/打印列表、导出（时间/多选）、扫码 |
 | `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
@@ -1808,7 +1831,8 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 用户列表、创建普通用户/超级用户（超级用户）；
 - 品类 CRUD（列表、树状视图、详情、新增、编辑、删除，编码自动生成）；
 - 批量在指定品类下新增子品类；
-- 元件 CRUD（列表、搜索、详情、扫码、新增、编辑、删除、初始入库）；
+- 元件 CRUD（列表/网格、搜索、详情、扫码、新增、编辑、删除、初始入库）；
+- 品类新增/编辑页支持上级品类动态搜索，编辑页为卡片式布局；
 - 元件管理/标签打印筛选：关键词多词逻辑与、品类动态搜索；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
 - 库存流水与出入库/盘点登记；

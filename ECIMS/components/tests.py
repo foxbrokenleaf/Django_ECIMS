@@ -401,8 +401,52 @@ class CategoryFormViewTests(TestCase):
             reverse("components:category_create"), {"parent": self.category.pk},
         )
         self.assertContains(
-            response, f'value="{self.category.pk}" selected',
+            response, f'id="id_parent" value="{self.category.pk}"',
         )
+        self.assertContains(response, f'value="{self.category.name}"')
+
+    def test_category_form_has_parent_autocomplete(self):
+        self.client.force_login(self.superuser)
+        response = self.client.get(
+            reverse("components:category_edit", args=[self.category.pk]),
+        )
+        self.assertContains(response, "parentSuggestions")
+        self.assertContains(response, "id_parent_path")
+        self.assertContains(response, reverse("components:category_search"))
+        self.assertContains(response, "品类信息")
+
+    def test_edit_parent_by_path(self):
+        new_parent = Category.objects.create(name="新上级")
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("components:category_edit", args=[self.category.pk]),
+            {
+                "name": self.category.name,
+                "description": "",
+                "parent": "",
+                "parent_path": new_parent.full_path,
+            },
+        )
+        self.assertRedirects(response, reverse("components:category_list"))
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.parent, new_parent)
+
+    def test_category_search_excludes_subtree(self):
+        child = Category.objects.create(name="子品类", parent=self.category)
+        self.client.force_login(self.superuser)
+        response = self.client.get(
+            reverse("components:category_search"),
+            {"q": "电阻", "exclude": self.category.pk},
+        )
+        paths = [item["full_path"] for item in response.json()["results"]]
+        self.assertNotIn("电阻", paths)
+        self.assertNotIn("电阻/子品类", paths)
+
+        response = self.client.get(
+            reverse("components:category_search"), {"q": "子品类"},
+        )
+        paths = [item["full_path"] for item in response.json()["results"]]
+        self.assertIn("电阻/子品类", paths)
 
     def test_create_category_generates_code(self):
         self.client.force_login(self.superuser)
@@ -721,6 +765,23 @@ class ComponentViewTests(TestCase):
         # 低库存（5 <= 20）应渲染红色徽章
         self.assertContains(response, "bg-danger-subtle")
         self.assertContains(response, 'title="安全库存 20"')
+
+    def test_list_grid_view_shows_image_name_and_package(self):
+        response = self.client.get(
+            reverse("components:component_list"), {"view": "grid"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "component-grid-card")
+        self.assertContains(response, "贴片电阻 10kΩ")
+        self.assertContains(response, "0603")
+        self.assertContains(response, "component-grid-placeholder")
+
+    def test_grid_toggle_keeps_filters(self):
+        response = self.client.get(
+            reverse("components:component_list"), {"q": "电阻"},
+        )
+        self.assertContains(response, "view=grid")
+        self.assertContains(response, "q=%E7%94%B5%E9%98%BB")
 
     def test_list_search_matches_model_number(self):
         response = self.client.get(reverse("components:component_list"), {"q": "RC0603"})

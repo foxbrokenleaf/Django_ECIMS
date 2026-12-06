@@ -1,34 +1,152 @@
 {% extends "base.html" %}
-{% block content %}
-<h2>{% if action == 'edit' %}编辑{% else %}新增{% endif %}品类</h2>
-<p>品类编码由系统自动生成（唯一 ID），无需填写。</p>
+{% block title %}{% if action == 'edit' %}编辑品类{% else %}新增品类{% endif %} · ECIMS{% endblock %}
 
-<form method="post">
-  {{ csrf_input }}
-  {% if category %}
-    <input type="text" name="name" value="{{ category.name }}" placeholder="名称" required>
-    <textarea name="description">{{ category.description }}</textarea>
-    <select name="parent">
-      <option value="">— 无上级 —</option>
-      {% for p in parents %}
-        <option value="{{ p.pk }}" {% if category.parent_id == p.pk %}selected{% endif %}>
-          {{ p.full_path }}
-        </option>
-      {% endfor %}
-    </select>
-  {% else %}
-    <input type="text" name="name" placeholder="名称" required>
-    <textarea name="description" placeholder="描述"></textarea>
-    <select name="parent">
-      <option value="">— 无上级 —</option>
-      {% for p in parents %}
-        <option value="{{ p.pk }}" {% if selected_parent == p.pk|string %}selected{% endif %}>
-          {{ p.full_path }}
-        </option>
-      {% endfor %}
-    </select>
-  {% endif %}
-  <button type="submit">保存</button>
-  <a href="{{ url('components:category_list') }}">取消</a>
-</form>
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:category_list') }}" class="text-decoration-none">品类管理</a>
+        </li>
+        {% if category and category.parent %}
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:category_detail', category.parent.pk) }}"
+               class="text-decoration-none">{{ category.parent.name }}</a>
+        </li>
+        {% endif %}
+        <li class="breadcrumb-item active" aria-current="page">
+            {% if action == 'edit' %}{{ category.name }}{% else %}新增品类{% endif %}
+        </li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-diagram-3 text-primary me-2"></i>
+            {% if action == 'edit' %}编辑品类{% else %}新增品类{% endif %}
+        </h1>
+        <p class="text-muted small mb-0">
+            {% if action == 'edit' %}
+            修改品类名称、上级或说明；品类编码由系统生成，不可修改
+            {% else %}
+            创建新的品类；品类编码由系统自动生成，无需填写
+            {% endif %}
+        </p>
+    </div>
+    <a href="{% if category %}{{ url('components:category_detail', category.pk) }}{% else %}{{ url('components:category_list') }}{% endif %}"
+       class="btn btn-light border">
+        <i class="bi bi-arrow-left me-1"></i> 返回
+    </a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-pencil-square text-primary me-2"></i>品类信息
+            </div>
+            <form method="post" class="card-body">
+                {{ csrf_input }}
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="id_name">
+                        品类名称 <span class="text-danger">*</span>
+                    </label>
+                    <input type="text" name="name" id="id_name" class="form-control"
+                           value="{{ name_value }}" placeholder="如：贴片电阻" required
+                           {% if action == 'create' %}autofocus{% endif %}>
+                    <div class="form-text">同一上级品类下名称不能重复。</div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="id_parent_path">
+                        上级品类
+                    </label>
+                    {% include "components/_category_parent_picker.html" %}
+                    <div class="form-text">
+                        输入关键词动态搜索已有品类；留空表示顶级品类。
+                        上级不能选择自身或自己的子品类。
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="id_description">
+                        描述
+                    </label>
+                    <textarea name="description" id="id_description" rows="4"
+                              class="form-control"
+                              placeholder="可选，说明该品类的用途或范围">{{ description_value }}</textarea>
+                </div>
+
+                {% if action == 'edit' %}
+                <div class="mb-4">
+                    <label class="form-label small text-muted mb-1">品类编码</label>
+                    <div class="form-control bg-light font-monospace">{{ category.code }}</div>
+                    <div class="form-text">系统自动生成的唯一 ID，创建后不可修改。</div>
+                </div>
+                {% endif %}
+
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-check-lg me-1"></i>
+                        {% if action == 'edit' %}保存修改{% else %}创建品类{% endif %}
+                    </button>
+                    <a href="{% if category %}{{ url('components:category_detail', category.pk) }}{% else %}{{ url('components:category_list') }}{% endif %}"
+                       class="btn btn-light border">取消</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        {% if action == 'edit' %}
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-info-circle text-primary me-2"></i>当前信息
+            </div>
+            <div class="card-body small">
+                <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted">完整路径</span>
+                    <span class="text-end">{{ category.full_path }}</span>
+                </div>
+                <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted">上级品类</span>
+                    <span>{{ category.parent.name if category.parent else '顶级品类' }}</span>
+                </div>
+                <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted">创建时间</span>
+                    <span>{{ category.created_at|date("Y-m-d H:i") }}</span>
+                </div>
+                <div class="d-flex justify-content-between">
+                    <span class="text-muted">更新时间</span>
+                    <span>{{ category.updated_at|date("Y-m-d H:i") }}</span>
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-lightbulb text-primary me-2"></i>填写提示
+            </div>
+            <div class="card-body small text-muted">
+                <ul class="mb-0 ps-3">
+                    <li>品类名称在同一上级下不能重复。</li>
+                    <li>上级品类可以搜索选择，也可以留空创建顶级品类。</li>
+                    <li>品类编码由系统自动生成，无需填写。</li>
+                    <li>创建后可在品类树中继续添加子品类。</li>
+                </ul>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if action == 'edit' and category.children.exists() %}
+        <div class="alert alert-light border small mt-3 mb-0">
+            <i class="bi bi-info-circle me-1"></i>
+            该品类下还有 {{ category.children.count() }} 个子品类，删除前需要先处理子品类。
+        </div>
+        {% endif %}
+    </div>
+</div>
+
 {% endblock %}

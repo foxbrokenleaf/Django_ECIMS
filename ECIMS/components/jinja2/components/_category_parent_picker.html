@@ -1,0 +1,106 @@
+<div class="position-relative category-parent-picker"
+     data-search-url="{{ url('components:category_search') }}"
+     data-exclude="{{ exclude_id }}">
+    <input type="hidden" name="parent" id="id_parent" value="{{ selected_parent }}">
+    <div class="input-group">
+        <input type="text" name="parent_path" id="id_parent_path"
+               class="form-control" autocomplete="off"
+               value="{{ selected_parent_path }}"
+               placeholder="输入上级品类名称搜索，留空表示顶级品类">
+        <button type="button" class="btn btn-outline-secondary" id="clearParent"
+                title="设为顶级品类">无上级</button>
+    </div>
+    <div id="parentSuggestions"
+         class="list-group position-absolute w-100 shadow-sm d-none"
+         style="z-index: 1050; max-height: 260px; overflow-y: auto;"></div>
+</div>
+
+<script>
+(function () {
+    const picker = document.querySelector(".category-parent-picker");
+    if (!picker) return;
+    const input = document.getElementById("id_parent_path");
+    const hidden = document.getElementById("id_parent");
+    const box = document.getElementById("parentSuggestions");
+    const clear = document.getElementById("clearParent");
+    if (!input || !hidden || !box) return;
+
+    let timer = null;
+
+    function hide() {
+        box.classList.add("d-none");
+        box.innerHTML = "";
+    }
+
+    function choose(item) {
+        input.value = item.full_path;
+        hidden.value = item.id;
+        hide();
+    }
+
+    function render(results) {
+        box.innerHTML = "";
+        results.forEach(function (item) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "list-group-item list-group-item-action";
+            button.textContent = item.full_path;
+            button.addEventListener("click", function () { choose(item); });
+            box.appendChild(button);
+        });
+        if (results.length) {
+            box.classList.remove("d-none");
+        } else {
+            hide();
+        }
+    }
+
+    async function search() {
+        const query = input.value.trim();
+        if (!query) {
+            hide();
+            return;
+        }
+        const params = new URLSearchParams({ q: query });
+        if (picker.dataset.exclude) params.set("exclude", picker.dataset.exclude);
+        try {
+            const response = await fetch(
+                picker.dataset.searchUrl + "?" + params.toString(),
+                { headers: { "Accept": "application/json" } }
+            );
+            if (!response.ok) return;
+            const data = await response.json();
+            render(data.results || []);
+        } catch (error) {
+            hide();
+        }
+    }
+
+    input.addEventListener("input", function () {
+        hidden.value = "";
+        clearTimeout(timer);
+        timer = setTimeout(search, 180);
+    });
+
+    input.addEventListener("focus", function () {
+        if (input.value.trim()) search();
+    });
+
+    input.addEventListener("blur", function () {
+        setTimeout(hide, 150);
+    });
+
+    if (clear) {
+        clear.addEventListener("click", function () {
+            input.value = "";
+            hidden.value = "";
+            hide();
+            input.focus();
+        });
+    }
+
+    document.addEventListener("click", function (event) {
+        if (!picker.contains(event.target)) hide();
+    });
+})();
+</script>

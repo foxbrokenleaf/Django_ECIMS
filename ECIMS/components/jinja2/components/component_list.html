@@ -1,6 +1,31 @@
 {% extends "base.html" %}
 {% block title %}元件管理 · ECIMS{% endblock %}
 
+{% block extra_head %}
+<style>
+    .component-grid-image {
+        height: 150px;
+        object-fit: contain;
+        background: #f8f9fa;
+        padding: 10px;
+    }
+    .component-grid-placeholder {
+        height: 150px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f8f9fa;
+        color: #adb5bd;
+        font-size: 2.5rem;
+    }
+    .component-grid-card { transition: box-shadow .15s ease, transform .15s ease; }
+    .component-grid-card:hover {
+        box-shadow: 0 .5rem 1rem rgba(0,0,0,.08) !important;
+        transform: translateY(-2px);
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 
 <!-- 页头 -->
@@ -67,15 +92,91 @@
             <i class="bi bi-exclamation-triangle text-danger me-1"></i>
             低库存 <strong class="text-danger">{{ low_stock_count }}</strong> 个
         </span>
-        <form id="bulkForm" method="post"
-              action="{{ url('components:component_bulk_delete') }}" class="ms-auto">
-            {{ csrf_input }}
-            <button type="submit" class="btn btn-sm btn-outline-danger">
-                <i class="bi bi-trash3 me-1"></i>批量删除所选
-            </button>
-        </form>
+        <div class="ms-auto d-flex align-items-center gap-2">
+            <div class="btn-group btn-group-sm" role="group" aria-label="视图切换">
+                <a href="?{{ querystring(view=None, page=None) }}"
+                   class="btn btn-outline-secondary {% if view_mode == 'list' %}active{% endif %}"
+                   title="列表视图">
+                    <i class="bi bi-list-ul"></i>
+                </a>
+                <a href="?{{ querystring(view='grid', page=None) }}"
+                   class="btn btn-outline-secondary {% if view_mode == 'grid' %}active{% endif %}"
+                   title="网格视图">
+                    <i class="bi bi-grid-3x3-gap"></i>
+                </a>
+            </div>
+            {% if view_mode != 'grid' %}
+            <form id="bulkForm" method="post"
+                  action="{{ url('components:component_bulk_delete') }}" class="mb-0">
+                {{ csrf_input }}
+                <button type="submit" class="btn btn-sm btn-outline-danger">
+                    <i class="bi bi-trash3 me-1"></i>批量删除所选
+                </button>
+            </form>
+            {% endif %}
+        </div>
     </div>
 
+    {% if view_mode == 'grid' %}
+    <!-- 网格视图 -->
+    <div class="card-body">
+        <div class="row g-3">
+            {% for c in components %}
+            <div class="col-6 col-md-4 col-xl-3">
+                <div class="card h-100 border-0 shadow-sm component-grid-card">
+                    <a href="{{ url('components:component_detail', c.pk) }}"
+                       class="text-decoration-none">
+                        {% if c.image %}
+                        <img src="{{ c.image.url }}" class="card-img-top component-grid-image"
+                             alt="{{ c.name }}">
+                        {% else %}
+                        <div class="component-grid-placeholder">
+                            <i class="bi bi-box-seam"></i>
+                        </div>
+                        {% endif %}
+                    </a>
+                    <div class="card-body py-2">
+                        <a href="{{ url('components:component_detail', c.pk) }}"
+                           class="text-decoration-none fw-semibold text-dark d-block text-truncate"
+                           title="{{ c.name }}">{{ c.name }}</a>
+                        <div class="small text-muted mt-1">
+                            封装：
+                            {% if c.package %}
+                            <code>{{ c.package }}</code>
+                            {% else %}—{% endif %}
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mt-2">
+                            {{ stock_badge(c) }}
+                            <span class="small text-muted text-truncate ms-2"
+                                  title="{{ c.model_number }}">{{ c.model_number }}</span>
+                        </div>
+                    </div>
+                    <div class="card-footer bg-white border-0 pt-0 pb-2">
+                        <a href="{{ url('components:component_edit', c.pk) }}"
+                           class="btn btn-sm btn-light border">
+                            <i class="bi bi-pencil"></i> 编辑
+                        </a>
+                        <a href="{{ url('components:component_detail', c.pk) }}"
+                           class="btn btn-sm btn-light border">
+                            <i class="bi bi-eye"></i> 详情
+                        </a>
+                    </div>
+                </div>
+            </div>
+            {% else %}
+            <div class="col-12 text-center py-5 text-muted">
+                <i class="bi bi-inbox display-4 d-block mb-3 opacity-50"></i>
+                <p class="mb-2">没有符合条件的元件</p>
+                {% if user.is_superuser %}
+                <a href="{{ url('components:component_create') }}" class="btn btn-sm btn-primary">
+                    <i class="bi bi-plus-lg"></i> 新增元件
+                </a>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% else %}
     <!-- 表格 -->
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
@@ -158,6 +259,7 @@
             </tbody>
         </table>
     </div>
+    {% endif %}
 
     <!-- 分页 -->
     {% if is_paginated %}

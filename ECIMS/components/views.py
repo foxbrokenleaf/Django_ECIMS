@@ -146,6 +146,10 @@ def category_list(request):
 def category_search(request):
     """品类自动补全：按关键词搜索完整路径，返回 JSON。"""
     query = (request.GET.get("q") or "").strip()
+    exclude = (request.GET.get("exclude") or "").strip()
+    excluded_ids = set()
+    if exclude.isdigit():
+        excluded_ids = set(category_subtree_ids(int(exclude)))
     categories = (
         Category.objects.filter(is_active=True)
         .select_related(
@@ -157,6 +161,8 @@ def category_search(request):
     results = []
     lower_query = query.lower()
     for category in categories:
+        if category.pk in excluded_ids:
+            continue
         path = category.full_path
         if not lower_query or lower_query in path.lower():
             results.append({
@@ -240,6 +246,41 @@ def category_detail(request, pk):
     })
 
 
+def _resolve_category_parent(parent_id, parent_path, exclude_ids=None):
+    """解析上级品类：优先 ID，其次完整路径；空表示顶级。"""
+    parent = None
+    if parent_id:
+        if not str(parent_id).isdigit():
+            raise ValueError("上级品类参数不正确。")
+        parent = Category.objects.filter(
+            pk=int(parent_id), is_active=True,
+        ).first()
+        if parent is None:
+            raise ValueError("上级品类不存在。")
+    elif parent_path:
+        parent = find_category_by_path(parent_path)
+        if parent is None:
+            raise ValueError("上级品类不存在，请从下拉列表中选择。")
+
+    if parent is not None and exclude_ids and parent.pk in exclude_ids:
+        raise ValueError("上级品类不能是自身或自己的子品类。")
+    return parent
+
+
+def _category_form_context(
+    action, category=None, parent=None, name="", description="",
+):
+    return {
+        "action": action,
+        "category": category,
+        "name_value": name,
+        "description_value": description,
+        "selected_parent": str(parent.pk) if parent else "",
+        "selected_parent_path": parent.full_path if parent else "",
+        "exclude_id": str(category.pk) if category else "",
+    }
+
+
 @login_required
 def category_create(request):
     """新增品类：仅超级用户可操作。"""
@@ -247,23 +288,43 @@ def category_create(request):
         raise PermissionDenied("只有超级用户可以新增品类。")
 
     parent_id = request.POST.get("parent") or request.GET.get("parent") or ""
+    parent_path = request.POST.get("parent_path") or ""
+    parent = None
+    name = ""
+    description = ""
+
     if request.method == "POST":
-        name = request.POST.get("name")
+        name = request.POST.get("name", "")
         description = request.POST.get("description", "")
-        if not name:
-            messages.error(request, "品类名称不能为空")
+        try:
+            parent = _resolve_category_parent(parent_id, parent_path)
+        except ValueError as exc:
+            messages.error(request, str(exc))
         else:
-            Category.objects.create(
-                name=name,
-                parent_id=parent_id or None, description=description,
-            )
-            messages.success(request, f"品类「{name}」创建成功")
-            return redirect("components:category_list")
-    return render(request, "components/category_form.html", {
-        "parents": Category.objects.filter(is_active=True),
-        "selected_parent": str(parent_id or ""),
-        "action": "create",
-    })
+            if not name:
+                messages.error(request, "品类名称不能为空")
+            else:
+                Category.objects.create(
+                    name=name,
+                    parent=parent,
+                    description=description,
+                )
+                messages.success(request, f"品类「{name}」创建成功")
+                return redirect("components:category_list")
+    elif parent_id and str(parent_id).isdigit():
+        parent = Category.objects.filter(
+            pk=int(parent_id), is_active=True,
+        ).first()
+        parent_path = parent.full_path if parent else ""
+
+    return render(request, "components/category_form.html", _category_form_context(
+        "create",
+        parent=parent,
+        name=name,
+        description=description,
+    ) | {"selected_parent_path": parent_path or (
+        parent.full_path if parent else ""
+    )})
 
 
 @login_required
@@ -321,39 +382,46 @@ def category_bulk_create(request):
 @login_required
 def category_edit(request, pk):
     category = get_object_or_404(Category, pk=pk)
+    name = category.name
+    description = category.description
+    parent = category.parent
+
     if request.method == "POST":
         name = request.POST.get("name", category.name)
-        parent_id = request.POST.get("parent") or None
-        if parent_id:
-            if not str(parent_id).isdigit():
-                messages.error(request, "上级品类参数不正确。")
-                return render(request, "components/category_form.html", {
-                    "category": category,
-                    "parents": Category.objects.exclude(pk=pk).filter(is_active=True),
-                    "action": "edit",
-                })
-            parent_id = int(parent_id)
-            if parent_id == category.pk or parent_id in category_subtree_ids(category.pk):
-                messages.error(request, "上级品类不能是自身或自己的子品类。")
-                return render(request, "components/category_form.html", {
-                    "category": category,
-                    "parents": Category.objects.exclude(pk=pk).filter(is_active=True),
-                    "action": "edit",
-                })
+        description = request.POST.get("description", category.description)
+        parent_id = request.POST.get("parent") or ""
+        parent_path = request.POST.get("parent_path") or ""
 
-        category.name = name
-        category.description = request.POST.get("description", category.description)
-        if parent_id:
-            category.parent_id = parent_id
+        if not name:
+            messages.error(request, "品类名称不能为空。")
         else:
-            category.parent_id = None
-        category.save()
-        messages.success(request, "更新成功")
-        return redirect("components:category_list")
-    return render(request, "components/category_form.html", {
-        "category": category,
-        "parents": Category.objects.exclude(pk=pk).filter(is_active=True),
-        "action": "edit",
+            try:
+                parent = _resolve_category_parent(
+                    parent_id,
+                    parent_path,
+                    exclude_ids=set(category_subtree_ids(category.pk)),
+                )
+            except ValueError as exc:
+                messages.error(request, str(exc))
+                parent = None
+            else:
+                category.name = name
+                category.description = description
+                category.parent = parent
+                category.save()
+                messages.success(request, "更新成功")
+                return redirect("components:category_list")
+
+    return render(request, "components/category_form.html", _category_form_context(
+        "edit",
+        category=category,
+        parent=parent,
+        name=name,
+        description=description,
+    ) | {
+        "selected_parent_path": (
+            parent.full_path if parent else request.POST.get("parent_path", "")
+        ),
     })
 
 
@@ -418,6 +486,7 @@ def component_list(request):
         qs = qs.filter(stock_quantity__lte=F("safety_stock"))
 
     page_obj = Paginator(qs, PAGE_SIZE).get_page(request.GET.get("page"))
+    view_mode = "grid" if request.GET.get("view") == "grid" else "list"
 
     return render(request, "components/component_list.html", {
         "components": page_obj,
@@ -427,6 +496,7 @@ def component_list(request):
         "low_stock_count": qs.filter(stock_quantity__lte=F("safety_stock")).count(),
         "categories": Category.objects.filter(is_active=True),
         "mount_types": Component.MountType.choices,
+        "view_mode": view_mode,
         "filters": {
             "q": keyword,
             "category": category_id,
