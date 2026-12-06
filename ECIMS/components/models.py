@@ -85,6 +85,49 @@ def category_subtree_ids(category_id):
     return ids
 
 
+class StorageContainer(models.Model):
+    """存放容器：名称、存储格与可手动设置的 UUID。"""
+
+    uid = models.UUIDField(
+        "唯一标识符ID",
+        default=uuid.uuid4,
+        editable=True,
+        blank=True,
+        unique=True,
+        help_text="留空时自动生成；用于扫码或外部系统识别",
+    )
+    name = models.CharField("容器名称", max_length=100, unique=True)
+    storage_grid = models.CharField(
+        "存储格", max_length=100, blank=True,
+        help_text="如 A柜-3层-05格",
+    )
+    description = models.TextField("描述", blank=True)
+    created_by = models.ForeignKey(
+        User,
+        verbose_name="创建人",
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name="created_storage_containers",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        verbose_name = "存放容器"
+        verbose_name_plural = "存放容器"
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name}（{self.storage_grid}）" if self.storage_grid else self.name
+
+    def save(self, *args, **kwargs):
+        if not self.uid:
+            self.uid = uuid.uuid4()
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"uid"}
+        super().save(*args, **kwargs)
+
+
 class Component(models.Model):
     """元件：核心实体"""
 
@@ -146,6 +189,14 @@ class Component(models.Model):
     storage_location = models.CharField(
         "存放位置", max_length=100, blank=True,
         help_text="如 A柜-3层-05格"
+    )
+    storage_container = models.ForeignKey(
+        StorageContainer,
+        verbose_name="存放容器",
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name="components",
+        help_text="在存放管理页中分配",
     )
     batch_number = models.CharField("批次号", max_length=100, blank=True)
 

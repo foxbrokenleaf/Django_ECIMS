@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib import admin
 
-from .models import Category, Component, StockRecord
+from .models import Category, Component, StockRecord, StorageContainer
 
 
 class ComponentAdminForm(forms.ModelForm):
@@ -21,6 +21,13 @@ class CategoryAdmin(admin.ModelAdmin):
     search_fields = ("name", "code")
 
 
+@admin.register(StorageContainer)
+class StorageContainerAdmin(admin.ModelAdmin):
+    list_display = ("name", "storage_grid", "uid", "created_by", "created_at")
+    search_fields = ("name", "storage_grid", "uid", "description")
+    readonly_fields = ("created_at", "updated_at")
+
+
 @admin.register(Component)
 class ComponentAdmin(admin.ModelAdmin):
     form = ComponentAdminForm
@@ -31,7 +38,7 @@ class ComponentAdmin(admin.ModelAdmin):
     list_filter = ("category", "mount_type", "is_active", "manufacturer")
     search_fields = ("name", "model_number", "uid", "value", "description")
     readonly_fields = ("stock_quantity", "created_at", "updated_at")
-    autocomplete_fields = ("category",)
+    autocomplete_fields = ("category", "storage_container")
     fieldsets = (
         ("基本信息", {
             "fields": ("uid", "name", "model_number", "category", "manufacturer", "description")
@@ -42,7 +49,7 @@ class ComponentAdmin(admin.ModelAdmin):
         }),
         ("库存", {
             "fields": ("stock_quantity", "safety_stock", "unit",
-                       "storage_location", "batch_number")
+                       "storage_location", "storage_container", "batch_number")
         }),
         ("采购", {"fields": ("reference_price", "supplier")}),
         ("附件", {"fields": ("datasheet", "image")}),

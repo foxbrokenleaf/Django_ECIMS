@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}删除存放容器 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:storage_workspace') }}" class="text-decoration-none">存放管理</a>
+        </li>
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:storage_container_list') }}" class="text-decoration-none">容器管理</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">删除容器</li>
+    </ol>
+</nav>
+
+<div class="row justify-content-center">
+    <div class="col-lg-6">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body text-center py-5">
+                <i class="bi bi-exclamation-triangle text-danger display-4 d-block mb-3"></i>
+                <h1 class="h5 fw-semibold">确认删除存放容器</h1>
+                <p class="text-muted mt-3 mb-2">
+                    确定要删除「{{ container.name }}」吗？
+                </p>
+                <p class="small text-muted mb-4">
+                    存储格：{{ container.storage_grid|default("—", true) }}<br>
+                    当前存放 <strong>{{ component_count }}</strong> 个元件。<br>
+                    删除容器不会删除元件，元件会变为“未分配容器”。
+                </p>
+                <form method="post" class="d-flex justify-content-center gap-2">
+                    {{ csrf_input }}
+                    <button type="submit" class="btn btn-danger">
+                        <i class="bi bi-trash3 me-1"></i>确认删除
+                    </button>
+                    <a href="{{ url('components:storage_container_list') }}"
+                       class="btn btn-light border">取消</a>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}

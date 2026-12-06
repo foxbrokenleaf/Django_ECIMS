@@ -156,6 +156,12 @@
                     </a>
                 </li>
                 <li class="nav-item">
+                    <a class="nav-link {{ nav_active('components:storage') }}"
+                       href="{{ url('components:storage_workspace') }}">
+                        <i class="bi bi-archive"></i> 存放管理
+                    </a>
+                </li>
+                <li class="nav-item">
                     <a class="nav-link {{ nav_active('labels:home', 'labels:history', 'labels:template', 'labels:preview', 'labels:scan') }}"
                        href="{{ url('labels:home') }}">
                         <i class="bi bi-tags"></i> 标签打印

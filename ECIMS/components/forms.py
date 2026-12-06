@@ -3,7 +3,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
 
-from .models import Category, Component, StockRecord
+from .models import Category, Component, StockRecord, StorageContainer
 from .services import resolve_category_path
 
 
@@ -125,6 +125,27 @@ class ComponentForm(BootstrapFormMixin, forms.ModelForm):
         else:
             self.add_error("category_path", "请选择或输入品类。")
         return cleaned
+
+
+class StorageContainerForm(BootstrapFormMixin, forms.ModelForm):
+    """存放容器新增/编辑表单；UID 留空自动生成。"""
+
+    class Meta:
+        model = StorageContainer
+        fields = ("uid", "name", "storage_grid", "description")
+        widgets = {
+            "description": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["uid"].widget.attrs.update({
+            "placeholder": "留空自动生成，如 3f2b6c1e-...",
+            "autocomplete": "off",
+        })
+        if not self.instance.pk:
+            self.initial["uid"] = None
+            self.fields["uid"].initial = None
 
 
 class StockAdjustForm(BootstrapFormMixin, forms.Form):

@@ -1,0 +1,188 @@
+"""存放管理测试：容器 CRUD、搜索与元件分配。"""
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from .models import Category, Component, StorageContainer
+
+User = get_user_model()
+
+
+class StorageContainerTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(
+            username="storage-user", password="test-pass-123",
+        )
+        cls.category = Category.objects.create(name="电阻")
+        cls.component = Component.objects.create(
+            name="贴片电阻", model_number="ST-R-1", category=cls.category,
+            package="0603",
+        )
+        cls.other = Component.objects.create(
+            name="贴片电容", model_number="ST-C-1", category=cls.category,
+            package="0805",
+        )
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def create_container(self, **overrides):
+        data = {
+            "name": "A柜-01",
+            "storage_grid": "A柜-1层-01格",
+            "description": "",
+            "uid": "",
+        }
+        data.update(overrides)
+        return self.client.post(
+            reverse("components:storage_container_create"), data,
+        )
+
+    def test_container_uuid_generated(self):
+        response = self.create_container()
+        self.assertEqual(response.status_code, 302)
+        container = StorageContainer.objects.get(name="A柜-01")
+        self.assertIsNotNone(container.uid)
+        self.assertEqual(container.storage_grid, "A柜-1层-01格")
+
+    def test_container_manual_uuid(self):
+        manual = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        self.create_container(name="手动 UUID 容器", uid=manual)
+        container = StorageContainer.objects.get(name="手动 UUID 容器")
+        self.assertEqual(str(container.uid), manual)
+
+    def test_container_list_and_search(self):
+        container = StorageContainer.objects.create(
+            name="搜索容器", storage_grid="B柜-02",
+        )
+        response = self.client.get(
+            reverse("components:storage_container_list"), {"q": "B柜"},
+        )
+        self.assertContains(response, container.name)
+        self.assertContains(response, "B柜-02")
+
+    def test_container_search_endpoint(self):
+        container = StorageContainer.objects.create(
+            name="接口容器", storage_grid="C柜-03",
+        )
+        response = self.client.get(
+            reverse("components:storage_container_search"), {"q": "接口"},
+        )
+        payload = response.json()
+        self.assertEqual(payload["results"][0]["id"], container.pk)
+        self.assertEqual(payload["results"][0]["storage_grid"], "C柜-03")
+
+    def test_edit_container_updates_assigned_location(self):
+        container = StorageContainer.objects.create(
+            name="旧容器", storage_grid="旧格",
+        )
+        self.component.storage_container = container
+        self.component.storage_location = "旧格"
+        self.component.save(update_fields=["storage_container", "storage_location"])
+
+        response = self.client.post(
+            reverse("components:storage_container_edit", args=[container.pk]),
+            {
+                "name": "新容器",
+                "storage_grid": "新格",
+                "description": "",
+                "uid": str(container.uid),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.storage_location, "新格")
+
+    def test_delete_container_unassigns_components(self):
+        container = StorageContainer.objects.create(
+            name="待删容器", storage_grid="待删格",
+        )
+        self.component.storage_container = container
+        self.component.storage_location = "待删格"
+        self.component.save(update_fields=["storage_container", "storage_location"])
+
+        response = self.client.post(
+            reverse("components:storage_container_delete", args=[container.pk]),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(StorageContainer.objects.filter(pk=container.pk).exists())
+        self.component.refresh_from_db()
+        self.assertIsNone(self.component.storage_container_id)
+        self.assertEqual(self.component.storage_location, "")
+
+    def test_workspace_lists_left_and_right(self):
+        container = StorageContainer.objects.create(name="工作台容器")
+        self.other.storage_container = container
+        self.other.save(update_fields=["storage_container"])
+
+        response = self.client.get(
+            reverse("components:storage_workspace"),
+            {"container": container.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "贴片电阻")
+        self.assertContains(response, "贴片电容")
+        self.assertContains(response, "库存元件")
+        self.assertContains(response, "已存放元件")
+
+    def test_transfer_selected_and_remove(self):
+        container = StorageContainer.objects.create(
+            name="移动容器", storage_grid="D柜-01",
+        )
+        response = self.client.post(
+            reverse("components:storage_assign"),
+            {
+                "container": container.pk,
+                "action": "move_selected",
+                "left_ids": [self.component.pk],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.storage_container, container)
+        self.assertEqual(self.component.storage_location, "D柜-01")
+
+        response = self.client.post(
+            reverse("components:storage_assign"),
+            {
+                "container": container.pk,
+                "action": "remove_selected",
+                "right_ids": [self.component.pk],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.component.refresh_from_db()
+        self.assertIsNone(self.component.storage_container_id)
+
+    def test_move_all_and_remove_all_with_filters(self):
+        container = StorageContainer.objects.create(name="批量容器")
+        self.client.post(
+            reverse("components:storage_assign"),
+            {
+                "container": container.pk,
+                "action": "move_all",
+                "left_package": "0603",
+            },
+        )
+        self.component.refresh_from_db()
+        self.other.refresh_from_db()
+        self.assertEqual(self.component.storage_container, container)
+        self.assertIsNone(self.other.storage_container_id)
+
+        self.client.post(
+            reverse("components:storage_assign"),
+            {
+                "container": container.pk,
+                "action": "remove_all",
+                "right_package": "0603",
+            },
+        )
+        self.component.refresh_from_db()
+        self.assertIsNone(self.component.storage_container_id)
+
+    def test_workspace_requires_login(self):
+        self.client.logout()
+        response = self.client.get(reverse("components:storage_workspace"))
+        self.assertEqual(response.status_code, 302)

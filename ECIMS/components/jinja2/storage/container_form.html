@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}{% if action == 'edit' %}编辑容器{% else %}新建容器{% endif %} · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:storage_workspace') }}" class="text-decoration-none">存放管理</a>
+        </li>
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:storage_container_list') }}" class="text-decoration-none">容器管理</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">
+            {% if action == 'edit' %}{{ container.name }}{% else %}新建容器{% endif %}
+        </li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-archive text-primary me-2"></i>
+            {% if action == 'edit' %}编辑存放容器{% else %}新建存放容器{% endif %}
+        </h1>
+        <p class="text-muted small mb-0">
+            维护容器名称、存储格和 UUID；保存后可在存放管理页分配元件
+        </p>
+    </div>
+    <a href="{{ url('components:storage_container_list') }}" class="btn btn-light border">
+        <i class="bi bi-arrow-left me-1"></i> 返回容器列表
+    </a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-pencil-square text-primary me-2"></i>容器信息
+            </div>
+            <form method="post" class="card-body">
+                {{ csrf_input }}
+                {% if form.non_field_errors() %}
+                <div class="alert alert-danger">
+                    {% for error in form.non_field_errors() %}<div>{{ error }}</div>{% endfor %}
+                </div>
+                {% endif %}
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="{{ form.name.id_for_label }}">
+                        {{ form.name.label }} <span class="text-danger">*</span>
+                    </label>
+                    {{ form.name }}
+                    {% for error in form.name.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="{{ form.storage_grid.id_for_label }}">
+                        {{ form.storage_grid.label }}
+                    </label>
+                    {{ form.storage_grid }}
+                    <div class="form-text">如 A柜-3层-05格；分配元件时会同步到元件存放位置。</div>
+                    {% for error in form.storage_grid.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="{{ form.uid.id_for_label }}">
+                        {{ form.uid.label }}
+                    </label>
+                    {{ form.uid }}
+                    <div class="form-text">{{ form.uid.help_text }}</div>
+                    {% for error in form.uid.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                </div>
+
+                <div class="mb-4">
+                    <label class="form-label small text-muted mb-1" for="{{ form.description.id_for_label }}">
+                        {{ form.description.label }}
+                    </label>
+                    {{ form.description }}
+                    {% for error in form.description.errors %}
+                    <div class="text-danger small mt-1">{{ error }}</div>
+                    {% endfor %}
+                </div>
+
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-check-lg me-1"></i>
+                        {% if action == 'edit' %}保存修改{% else %}创建容器{% endif %}
+                    </button>
+                    <a href="{{ url('components:storage_container_list') }}"
+                       class="btn btn-light border">取消</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-info-circle text-primary me-2"></i>说明
+            </div>
+            <div class="card-body small text-muted">
+                <ul class="mb-0 ps-3">
+                    <li>容器名称唯一，建议使用“A柜-01”这类易识别的名称。</li>
+                    <li>存储格用于同步元件的“存放位置”字段。</li>
+                    <li>UUID 可留空自动生成，也可手动填写已有唯一 ID。</li>
+                    <li>删除容器不会删除元件，只会把元件移出容器。</li>
+                </ul>
+            </div>
+        </div>
+        {% if action == 'edit' %}
+        <div class="card border-0 shadow-sm mt-3">
+            <div class="card-body small">
+                <div class="d-flex justify-content-between">
+                    <span class="text-muted">已存放元件</span>
+                    <span>{{ container.components.count() }} 个</span>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+{% endblock %}

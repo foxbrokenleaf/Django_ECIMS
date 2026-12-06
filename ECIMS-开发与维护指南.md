@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（316 个用例）
+# 跑全部测试（326 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -102,10 +102,12 @@ Django_ECIMS/
 │   │   ├── admin.py
 │   │   ├── jinja2_env.py         # Jinja2 全局函数与过滤器
 │   │   ├── services.py           # 新增元件、库存变动服务（网页与 API 共用）
+│   │   ├── storage_views.py      # 存放容器 CRUD 与元件分配
 │   │   ├── importers.py          # 批量导入解析/模板生成
 │   │   ├── jinja2/
 │   │   │   ├── base.html         # ★ 全站基模板
-│   │   │   └── components/*.html # 品类/元件页面
+│   │   │   ├── components/*.html # 品类/元件页面
+│   │   │   └── storage/*.html    # 存放管理页面
 │   │   ├── migrations/
 │   │   └── tests.py
 │   ├── requisitions/             # 入库申请 / 使用申请 / 报损申请
@@ -154,7 +156,7 @@ Django_ECIMS/
 | 应用 | 职责 | 关键入口 |
 | --- | --- | --- |
 | `accounts` | 登录 / 退出 / 创建用户 / 个人中心 | `/accounts/login/`、`/accounts/dashboard/` |
-| `components` | 品类树、元件档案、库存流水；**全站基模板与 Jinja2 助手也放在这里** | `/components/` |
+| `components` | 品类树、元件档案、库存流水、存放容器；**全站基模板与 Jinja2 助手也放在这里** | `/components/`、`/components/storage/` |
 | `requisitions` | 入库申请、使用申请、报损申请的提交与审批 | `/requisitions/inbound/` 等 |
 | `labels` | 标签模板维护、预览、批量打印、扫码查询、Excel 导出 | `/labels/` |
 | `boms` | BOM 导入、保存、与当前库存对比、缺口/补货建议 | `/boms/` |
@@ -300,6 +302,13 @@ TEMPLATES = [
 | GET | `/components/categories/<int:pk>/` | `components:category_detail` | 登录 |
 | GET/POST | `/components/categories/<int:pk>/edit/` | `components:category_edit` | 登录 |
 | GET/POST | `/components/categories/<int:pk>/delete/` | `components:category_delete` | 登录（硬删除；子品类/元件非空时阻止） |
+| GET | `/components/storage/` | `components:storage_workspace` | 登录；存放管理 |
+| GET | `/components/storage/search/` | `components:storage_container_search` | 登录；容器自动补全 JSON |
+| POST | `/components/storage/assign/` | `components:storage_assign` | 登录；移入/移出元件 |
+| GET | `/components/storage/containers/` | `components:storage_container_list` | 登录；容器 CRUD |
+| GET/POST | `/components/storage/containers/create/` | `components:storage_container_create` | 登录 |
+| GET/POST | `/components/storage/containers/<int:pk>/edit/` | `components:storage_container_edit` | 登录 |
+| GET/POST | `/components/storage/containers/<int:pk>/delete/` | `components:storage_container_delete` | 登录 |
 
 ### 4.3 requisitions
 
@@ -540,7 +549,7 @@ Authorization: Bearer <token>
 
 | 应用 | 当前迁移 |
 | --- | --- |
-| components | `0001_initial` → `0002_component_uid` → `0003_alter_component_uid` → `0004_alter_category_options_alter_category_code` |
+| components | `0001_initial` → `0002_component_uid` → `0003_alter_component_uid` → `0004_alter_category_options_alter_category_code` → `0005_storagecontainer_component_storage_container` |
 | requisitions | `0001_initial` → `0002_…` → `0003_…` → `0004_damageapply_related_outbound` |
 | labels | `0001_initial` → `0002_…gap…` |
 | boms | `0001_initial`（Bom / BomItem）→ `0002_bom_mapping_bom_source_format` |
@@ -584,6 +593,23 @@ Authorization: Bearer <token>
 - 页面 `/assistant/settings/` 只能修改自己的配置；
 - API Key 不回显，也不通过 API 返回；留空保存表示保持原值；
 - 密钥以明文存储在 `db.sqlite3`，请限制数据库文件访问权限。
+
+### 5.10 StorageContainer（存放容器）
+
+`ECIMS/components/models.py`
+
+| 字段 | 说明 |
+| --- | --- |
+| `uid` | 唯一 UUID；留空自动生成，可手动填写 |
+| `name` | 容器名称，唯一 |
+| `storage_grid` | 存储格，如 `A柜-3层-05格` |
+| `description` | 描述 |
+| `created_by` / `created_at` / `updated_at` | 审计字段 |
+
+- `Component.storage_container` 外键（`SET_NULL`）记录元件所在容器；
+- 分配/移出时同步维护 `Component.storage_location`；
+- 删除容器不会删除元件，只把元件移出容器；
+- 容器 CRUD 页面：`/components/storage/containers/`。
 
 ---
 
@@ -1659,6 +1685,23 @@ def generate_category_code():
 - 图片来自 `Component.image`，经 `/media/` 路由提供；
 - 模板：`components/jinja2/components/component_list.html`。
 
+### 9.23 存放管理
+
+- 页面：`/components/storage/`（工作台）、
+  `/components/storage/containers/`（容器 CRUD）；
+- 模型：`components/models.py::StorageContainer`；
+- 容器字段：名称（唯一）、存储格、描述、UUID（留空自动生成）；
+- 工作台：
+  - 顶部容器搜索下拉（`storage_container_search`）；
+  - 左侧「库存元件」按名称/型号、封装、品类筛选；
+  - 右侧「已存放元件」同样可筛选；
+  - 中间按钮：所选/全部移入，所选/全部移出；
+- 转移逻辑：`storage_views.py::storage_assign()`，同时同步
+  `Component.storage_location`；
+- 删除容器只解除元件关联，不删除元件；
+- 模板：`components/jinja2/storage/workspace.html`、`container_*.html`；
+- 测试：`components/test_storage.py`。
+
 ---
 
 ## 10. 测试与调试
@@ -1681,13 +1724,14 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**316 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**326 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
 | 文件 | 覆盖 |
 | --- | --- |
 | `components/tests.py` | Jinja2 助手、品类/品类树/编辑页、筛选（逻辑与/品类路径）、网格视图、库存图表、增改删、库存登记、UID 行为 |
+| `components/test_storage.py` | 存放容器 CRUD、搜索、元件移入/移出 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、筛选（逻辑与/品类路径）、导出/打印列表、导出（时间/多选）、扫码 |
 | `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
@@ -1833,6 +1877,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 批量在指定品类下新增子品类；
 - 元件 CRUD（列表/网格、搜索、详情、扫码、新增、编辑、删除、初始入库）；
 - 品类新增/编辑页支持上级品类动态搜索，编辑页为卡片式布局；
+- 存放管理：容器 CRUD、UUID、容器搜索、左右分栏元件移入/移出；
 - 元件管理/标签打印筛选：关键词多词逻辑与、品类动态搜索；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
 - 库存流水与出入库/盘点登记；
@@ -1878,6 +1923,8 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `api/tests.py` | 103 个接口测试 |
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
 | `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
+| `components/storage_views.py` | 存放容器 CRUD、搜索、元件移入/移出 |
+| `components/test_storage.py` | 存放管理测试 |
 | `boms/importers.py` | BOM 解析、元件匹配、模板生成 |
 | `boms/xml_importers.py` | XML 结构识别、字段映射、XML 导入 |
 | `boms/services.py` | BOM 缺口分析 |

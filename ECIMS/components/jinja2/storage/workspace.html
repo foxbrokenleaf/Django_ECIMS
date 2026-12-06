@@ -1,0 +1,288 @@
+{% extends "base.html" %}
+{% block title %}存放管理 · ECIMS{% endblock %}
+
+{% block extra_head %}
+<style>
+    .storage-pane { min-height: 420px; }
+    .storage-pane .table td, .storage-pane .table th { vertical-align: middle; }
+    .storage-transfer { min-width: 88px; }
+    .storage-transfer .btn { width: 100%; }
+    .storage-filter .form-control, .storage-filter .form-select { font-size: .85rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-archive text-primary me-2"></i>存放管理
+        </h1>
+        <p class="text-muted small mb-0">
+            选择存放容器，把左侧库存元件移入右侧；支持单个或全部移动
+        </p>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url('components:storage_container_list') }}" class="btn btn-light border">
+            <i class="bi bi-list-ul me-1"></i> 容器管理
+        </a>
+        <a href="{{ url('components:storage_container_create') }}" class="btn btn-primary">
+            <i class="bi bi-plus-lg me-1"></i> 新建容器
+        </a>
+    </div>
+</div>
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body py-3">
+        <label class="form-label small text-muted mb-1">存放容器</label>
+        <div class="row g-2 align-items-center">
+            <div class="col-lg-8">
+                {% include "storage/_container_picker.html" %}
+            </div>
+            <div class="col-lg-4 small text-muted">
+                输入名称、存储格或 UUID，从下拉列表中选择容器。
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if not container %}
+<div class="card border-0 shadow-sm">
+    <div class="card-body text-center py-5 text-muted">
+        <i class="bi bi-archive display-4 d-block mb-3 opacity-50"></i>
+        <p class="mb-2">请先选择一个存放容器</p>
+        <div class="d-flex justify-content-center gap-2">
+            <a href="{{ url('components:storage_container_list') }}" class="btn btn-sm btn-light border">
+                查看容器列表
+            </a>
+            <a href="{{ url('components:storage_container_create') }}" class="btn btn-sm btn-primary">
+                新建容器
+            </a>
+        </div>
+    </div>
+</div>
+{% else %}
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <span class="fw-semibold">{{ container.name }}</span>
+            <span class="text-muted small ms-2">
+                <i class="bi bi-grid-3x3-gap me-1"></i>{{ container.storage_grid|default("未填写存储格", true) }}
+            </span>
+            <code class="small ms-2">{{ container.uid }}</code>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url('components:storage_container_edit', container.pk) }}"
+               class="btn btn-sm btn-light border">
+                <i class="bi bi-pencil"></i> 编辑容器
+            </a>
+            <a href="{{ url('components:storage_container_delete', container.pk) }}"
+               class="btn btn-sm btn-light border text-danger">
+                <i class="bi bi-trash3"></i> 删除容器
+            </a>
+        </div>
+    </div>
+</div>
+
+<form method="get" action="{{ url('components:storage_workspace') }}">
+    {{ csrf_input }}
+    <input type="hidden" name="container" value="{{ container.pk }}">
+
+    <div class="row g-2 mb-3 storage-filter">
+        <div class="col-lg-5">
+            <div class="input-group input-group-sm">
+                <span class="input-group-text">左筛</span>
+                <input type="text" class="form-control" name="left_q"
+                       value="{{ left_filters.q }}" placeholder="名称/型号">
+                <input type="text" class="form-control" name="left_package"
+                       value="{{ left_filters.package }}" placeholder="封装">
+                <select class="form-select" name="left_category">
+                    <option value="">全部品类</option>
+                    {% for category in categories %}
+                    <option value="{{ category.pk }}"
+                            {% if left_filters.category == category.pk|string %}selected{% endif %}>
+                        {{ category.full_path }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div class="input-group input-group-sm">
+                <span class="input-group-text">右筛</span>
+                <input type="text" class="form-control" name="right_q"
+                       value="{{ right_filters.q }}" placeholder="名称/型号">
+                <input type="text" class="form-control" name="right_package"
+                       value="{{ right_filters.package }}" placeholder="封装">
+                <select class="form-select" name="right_category">
+                    <option value="">全部品类</option>
+                    {% for category in categories %}
+                    <option value="{{ category.pk }}"
+                            {% if right_filters.category == category.pk|string %}selected{% endif %}>
+                        {{ category.full_path }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="col-lg-2 d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm flex-fill">
+                <i class="bi bi-funnel"></i> 筛选
+            </button>
+            <a href="{{ url('components:storage_workspace') }}?container={{ container.pk }}"
+               class="btn btn-light border btn-sm">重置</a>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-5">
+            <div class="card border-0 shadow-sm storage-pane">
+                <div class="card-header bg-white py-2 d-flex justify-content-between">
+                    <span class="fw-semibold">
+                        <i class="bi bi-box-seam text-primary me-1"></i>库存元件
+                    </span>
+                    <span class="small text-muted">共 {{ left_total }} 个</span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead>
+                            <tr class="table-light">
+                                <th style="width: 34px;"></th>
+                                <th>元件</th>
+                                <th>封装</th>
+                                <th>当前容器</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for component in left_page %}
+                            <tr>
+                                <td>
+                                    <input type="checkbox" class="form-check-input"
+                                           name="left_ids" value="{{ component.pk }}">
+                                </td>
+                                <td>
+                                    <div class="fw-medium">{{ component.name }}</div>
+                                    <div class="small text-muted"><code>{{ component.model_number }}</code></div>
+                                </td>
+                                <td class="small">{{ component.package|default("—", true) }}</td>
+                                <td class="small text-muted">
+                                    {{ component.storage_container.name|default("—", true) }}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="text-center text-muted py-4 small">
+                                    没有符合条件的库存元件
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if left_page.has_other_pages() %}
+                <div class="card-footer bg-white py-2">
+                    <div class="d-flex justify-content-center gap-2 small">
+                        {% if left_page.has_previous() %}
+                        <a href="?{{ querystring(lpage=left_page.previous_page_number(), rpage=None) }}">上一页</a>
+                        {% endif %}
+                        <span class="text-muted">{{ left_page.number }} / {{ left_page.paginator.num_pages }}</span>
+                        {% if left_page.has_next() %}
+                        <a href="?{{ querystring(lpage=left_page.next_page_number(), rpage=None) }}">下一页</a>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="col-lg-2 d-flex flex-column justify-content-center gap-2 storage-transfer">
+            <button type="submit" class="btn btn-sm btn-primary"
+                    formmethod="post"
+                    formaction="{{ url('components:storage_assign') }}"
+                    name="action" value="move_selected" title="把左侧勾选元件放入容器">
+                <i class="bi bi-chevron-right"></i> 所选
+            </button>
+            <button type="submit" class="btn btn-sm btn-outline-primary"
+                    formmethod="post"
+                    formaction="{{ url('components:storage_assign') }}"
+                    name="action" value="move_all" title="把左侧筛选结果全部放入容器">
+                <i class="bi bi-chevron-double-right"></i> 全部
+            </button>
+            <button type="submit" class="btn btn-sm btn-outline-secondary"
+                    formmethod="post"
+                    formaction="{{ url('components:storage_assign') }}"
+                    name="action" value="remove_selected" title="把右侧勾选元件移出容器">
+                <i class="bi bi-chevron-left"></i> 所选
+            </button>
+            <button type="submit" class="btn btn-sm btn-outline-secondary"
+                    formmethod="post"
+                    formaction="{{ url('components:storage_assign') }}"
+                    name="action" value="remove_all" title="把右侧筛选结果全部移出容器">
+                <i class="bi bi-chevron-double-left"></i> 全部
+            </button>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="card border-0 shadow-sm storage-pane">
+                <div class="card-header bg-white py-2 d-flex justify-content-between">
+                    <span class="fw-semibold">
+                        <i class="bi bi-archive text-success me-1"></i>已存放元件
+                    </span>
+                    <span class="small text-muted">共 {{ right_total }} 个</span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead>
+                            <tr class="table-light">
+                                <th style="width: 34px;"></th>
+                                <th>元件</th>
+                                <th>封装</th>
+                                <th>库存</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for component in right_page %}
+                            <tr>
+                                <td>
+                                    <input type="checkbox" class="form-check-input"
+                                           name="right_ids" value="{{ component.pk }}">
+                                </td>
+                                <td>
+                                    <div class="fw-medium">{{ component.name }}</div>
+                                    <div class="small text-muted"><code>{{ component.model_number }}</code></div>
+                                </td>
+                                <td class="small">{{ component.package|default("—", true) }}</td>
+                                <td>{{ stock_badge(component) }}</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="text-center text-muted py-4 small">
+                                    该容器中还没有元件
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if right_page.has_other_pages() %}
+                <div class="card-footer bg-white py-2">
+                    <div class="d-flex justify-content-center gap-2 small">
+                        {% if right_page.has_previous() %}
+                        <a href="?{{ querystring(rpage=right_page.previous_page_number(), lpage=None) }}">上一页</a>
+                        {% endif %}
+                        <span class="text-muted">{{ right_page.number }} / {{ right_page.paginator.num_pages }}</span>
+                        {% if right_page.has_next() %}
+                        <a href="?{{ querystring(rpage=right_page.next_page_number(), lpage=None) }}">下一页</a>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</form>
+
+{% endif %}
+
+{% endblock %}
