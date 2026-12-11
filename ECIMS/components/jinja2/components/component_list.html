@@ -225,7 +225,13 @@
                     </td>
                     <td class="small">{{ c.get_mount_type_display() }}</td>
                     <td>{{ stock_badge(c) }}</td>
-                    <td class="small">¥ {{ c.reference_price|floatformat(4) }}</td>
+                    <td class="small price-cell"
+                        data-component-id="{{ c.pk }}"
+                        data-price="{{ c.reference_price }}"
+                        data-update-url="{{ url('components:component_price', c.pk) }}"
+                        title="点击修改参考单价；Enter 保存，Tab 保存并编辑下一行">
+                        <span class="price-display">¥ {{ c.reference_price|floatformat(4) }}</span>
+                    </td>
                     <td class="text-end pe-4">
                         <a href="{{ url('components:component_detail', c.pk) }}"
                            class="btn btn-sm btn-light border" title="查看">
@@ -305,6 +311,8 @@
     {% endif %}
 </div>
 
+<form id="priceCsrf" class="d-none">{{ csrf_input }}</form>
+
 {% endblock %}
 
 {% block extra_js %}
@@ -328,6 +336,84 @@
         } else if (!window.confirm("确认从数据库删除所选 " + checked.length + " 个元件？")) {
             event.preventDefault();
         }
+    });
+})();
+</script>
+<script>
+(function () {
+    const csrf = document.querySelector("#priceCsrf [name=csrfmiddlewaretoken]");
+    const cells = Array.from(document.querySelectorAll(".price-cell"));
+    if (!csrf || !cells.length) return;
+
+    function render(cell, price, display) {
+        cell.dataset.price = price;
+        cell.innerHTML = "";
+        const span = document.createElement("span");
+        span.className = "price-display";
+        span.textContent = display;
+        cell.appendChild(span);
+    }
+
+    async function save(cell, focusNext) {
+        const input = cell.querySelector("input");
+        if (!input) return;
+        try {
+            const response = await fetch(cell.dataset.updateUrl, {
+                method: "POST",
+                headers: {
+                    "X-CSRFToken": csrf.value,
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+                body: new URLSearchParams({ price: input.value.trim() }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) {
+                throw new Error(data.error || "保存失败");
+            }
+            const index = cells.indexOf(cell);
+            render(cell, data.price, data.display);
+            if (focusNext && index >= 0 && cells[index + 1]) {
+                startEdit(cells[index + 1]);
+            }
+        } catch (error) {
+            window.alert(error.message || "保存参考单价失败。");
+            input.focus();
+        }
+    }
+
+    function startEdit(cell) {
+        if (cell.querySelector("input")) return;
+        const original = cell.dataset.price || "0.0000";
+        const originalDisplay = cell.textContent.trim();
+        const input = document.createElement("input");
+        input.type = "number";
+        input.step = "0.0001";
+        input.min = "0";
+        input.className = "form-control form-control-sm";
+        input.value = original;
+        cell.innerHTML = "";
+        cell.appendChild(input);
+        input.focus();
+        input.select();
+
+        input.addEventListener("keydown", function (event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                save(cell, false);
+            } else if (event.key === "Tab") {
+                event.preventDefault();
+                save(cell, true);
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                render(cell, original, originalDisplay);
+            }
+        });
+    }
+
+    cells.forEach(function (cell) {
+        cell.addEventListener("click", function () {
+            startEdit(cell);
+        });
     });
 })();
 </script>

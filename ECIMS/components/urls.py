@@ -18,6 +18,7 @@ urlpatterns = [
     path("<int:pk>/", views.component_detail, name="component_detail"),
     path("<int:pk>/edit/", views.component_edit, name="component_edit"),
     path("<int:pk>/delete/", views.component_delete, name="component_delete"),
+    path("<int:pk>/price/", views.component_price, name="component_price"),
     path("<int:pk>/stock/", views.component_stock, name="component_stock"),
     path("categories/", views.category_list, name="category_list"),
     path("categories/search/", views.category_search, name="category_search"),

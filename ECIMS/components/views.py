@@ -1,6 +1,6 @@
 # Create your views here.
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -673,6 +673,32 @@ def component_bulk_delete(request):
             f"以下元件已被申请单引用，未删除：{names}{suffix}。",
         )
     return redirect("components:component_list")
+
+
+@login_required
+@require_POST
+def component_price(request, pk):
+    """列表页内联修改参考单价。"""
+    component = get_object_or_404(Component, pk=pk)
+    raw = (request.POST.get("price") or "").strip()
+    try:
+        price = Decimal(raw)
+        if price < 0 or price >= Decimal("100000000"):
+            raise InvalidOperation
+        price = price.quantize(Decimal("0.0001"))
+    except (InvalidOperation, ValueError):
+        return JsonResponse({
+            "ok": False,
+            "error": "参考单价必须是 0 到 99999999.9999 之间的数字。",
+        }, status=400)
+
+    component.reference_price = price
+    component.save(update_fields=["reference_price", "updated_at"])
+    return JsonResponse({
+        "ok": True,
+        "price": f"{price:.4f}",
+        "display": f"¥ {price:.4f}",
+    })
 
 
 @login_required

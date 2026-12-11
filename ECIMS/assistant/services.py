@@ -220,3 +220,97 @@ def chat(message, history=None, user=None):
         {"role": "user", "content": message},
     ]
     return _post_chat(messages, config)
+
+
+COMPONENT_DRAFT_PROMPT = """你是电子元件录入助手。请根据用户提供的元件名称、封装、参数等任意信息，
+提取并补全一个待录入元件的字段，只返回一个 JSON 对象，不要 Markdown、不要解释。
+
+JSON 字段：
+{
+  "name": "元件名称",
+  "model_number": "型号/料号",
+  "manufacturer": "制造商",
+  "package": "封装，如 0603",
+  "value": "参数值，如 10kΩ",
+  "tolerance": "精度/容差",
+  "voltage_rating": "额定电压",
+  "power_rating": "额定功率",
+  "description": "描述",
+  "category_path": "完整品类路径，如 无源元件/贴片电阻",
+  "unit": "单位，默认 个",
+  "safety_stock": 0,
+  "reference_price": "0.0000"
+}
+
+要求：
+1. 只填写用户提供或可以合理推断的信息，不确定的字段留空字符串；
+2. 不要编造具体型号、制造商或价格；
+3. category_path 不确定时留空，由用户在确认页手动选择/输入；
+4. 数值字段使用数字或数字字符串，不要带单位。
+"""
+
+COMPONENT_DRAFT_FIELDS = (
+    "name", "model_number", "manufacturer", "package", "value",
+    "tolerance", "voltage_rating", "power_rating", "description",
+    "category_path", "unit", "safety_stock", "reference_price",
+)
+
+
+def _strip_json_fence(text):
+    text = (text or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines:
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return ""
+    return text[start:end + 1]
+
+
+def suggest_component(description, user=None):
+    """让 AI 根据描述生成元件草稿；不落库，交由用户确认。"""
+    description = (description or "").strip()
+    if not description:
+        raise AIRequestError("请描述要添加的元件，例如：贴片电阻 0603 10kΩ。")
+    if len(description) > 2000:
+        raise AIRequestError("描述不能超过 2000 个字符。")
+
+    config = get_user_config(user)
+    if config is None or not config.is_configured:
+        raise AIConfigError(
+            "尚未配置 AI 接口。请先在「AI 设置」中填写接口地址、API Key 和模型。"
+        )
+
+    messages = [
+        {"role": "system", "content": COMPONENT_DRAFT_PROMPT},
+        {"role": "user", "content": description},
+    ]
+    result = _post_chat(messages, config)
+    raw = _strip_json_fence(result["answer"])
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise AIRequestError(
+            "AI 没有返回可用的元件结构，请重试或手动新增元件。"
+        ) from exc
+    if not isinstance(data, dict):
+        raise AIRequestError("AI 返回的元件结构格式不正确，请重试。")
+
+    draft = {}
+    for field in COMPONENT_DRAFT_FIELDS:
+        value = data.get(field, "")
+        if value is None:
+            value = ""
+        draft[field] = str(value).strip()
+    if not draft["unit"]:
+        draft["unit"] = "个"
+    if not draft["safety_stock"]:
+        draft["safety_stock"] = "0"
+    if not draft["reference_price"]:
+        draft["reference_price"] = "0.0000"
+    return draft

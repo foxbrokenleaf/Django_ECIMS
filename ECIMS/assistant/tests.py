@@ -9,7 +9,13 @@ from django.urls import reverse
 from components.models import Category, Component
 
 from .models import AIUserConfig
-from .services import AIConfigError, AIRequestError, build_inventory_context, chat
+from .services import (
+    AIConfigError,
+    AIRequestError,
+    build_inventory_context,
+    chat,
+    suggest_component,
+)
 
 AI_CONFIG = {
     "api_base_url": "https://ai.example.test/v1",
@@ -74,12 +80,33 @@ class AssistantServiceTests(TestCase):
         with self.assertRaises(AIRequestError):
             chat("   ", user=self.user)
 
+    def test_suggest_component_parses_fenced_json(self):
+        answer = """```json
+        {"name": "贴片电阻", "model_number": "", "package": "0603",
+         "value": "10kΩ", "category_path": "无源元件/贴片电阻",
+         "unit": "个", "safety_stock": 5, "reference_price": "0.0100"}
+        ```"""
+
+        with patch("assistant.services._post_chat", return_value={
+            "answer": answer, "model": "test-model", "usage": None,
+        }):
+            draft = suggest_component("贴片电阻 0603 10kΩ", user=self.user)
+
+        self.assertEqual(draft["name"], "贴片电阻")
+        self.assertEqual(draft["package"], "0603")
+        self.assertEqual(draft["category_path"], "无源元件/贴片电阻")
+        self.assertEqual(draft["safety_stock"], "5")
+        self.assertEqual(draft["reference_price"], "0.0100")
+
 
 class AssistantViewTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.user = get_user_model().objects.create_user(
             username="ai-user", password="test-pass-123",
+        )
+        cls.superuser = get_user_model().objects.create_superuser(
+            username="ai-root", email="ai@example.com", password="test-pass-123",
         )
         cls.category = Category.objects.create(name="电阻")
         Component.objects.create(
@@ -149,3 +176,85 @@ class AssistantViewTests(TestCase):
         config = AIUserConfig.objects.get(user=self.user)
         self.assertEqual(config.api_key, "old-secret")
         self.assertEqual(config.api_base_url, "https://new.test/v1")
+
+    def test_ai_add_component_requires_superuser(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("assistant:add_component"))
+        self.assertEqual(response.status_code, 403)
+
+    def test_ai_add_component_page_renders(self):
+        self.client.force_login(self.superuser)
+        response = self.client.get(reverse("assistant:add_component"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "让 AI 生成草稿")
+
+    def test_ai_add_component_suggest_shows_confirmation(self):
+        self.client.force_login(self.superuser)
+        draft = {
+            "name": "AI 贴片电阻",
+            "model_number": "AI-R-10K",
+            "manufacturer": "",
+            "package": "0603",
+            "value": "10kΩ",
+            "tolerance": "",
+            "voltage_rating": "",
+            "power_rating": "",
+            "description": "",
+            "category_path": "AI 无源/贴片电阻",
+            "unit": "个",
+            "safety_stock": "5",
+            "reference_price": "0.0100",
+        }
+        with patch("assistant.views.suggest_component", return_value=draft):
+            response = self.client.post(
+                reverse("assistant:add_component"),
+                {"action": "suggest", "description": "0603 10kΩ 电阻"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "确认元件信息")
+        self.assertContains(response, "AI-R-10K")
+        self.assertContains(response, "确认添加到库存")
+
+    def test_ai_add_component_requires_confirmation(self):
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("assistant:add_component"),
+            {
+                "action": "create",
+                "name": "未确认元件",
+                "model_number": "AI-NO-CONFIRM",
+                "category_path": "AI 测试/未确认",
+                "mount_type": "SMD",
+                "unit": "个",
+                "extra_specs": "{}",
+                "is_active": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Component.objects.filter(model_number="AI-NO-CONFIRM").exists())
+
+    def test_ai_add_component_creates_after_confirmation(self):
+        self.client.force_login(self.superuser)
+        response = self.client.post(
+            reverse("assistant:add_component"),
+            {
+                "action": "create",
+                "confirm": "1",
+                "name": "AI 创建电阻",
+                "model_number": "AI-CREATE-10K",
+                "category_path": "AI 测试/贴片电阻",
+                "mount_type": "SMD",
+                "package": "0603",
+                "value": "10kΩ",
+                "unit": "个",
+                "safety_stock": "5",
+                "initial_stock": "10",
+                "reference_price": "0.0100",
+                "extra_specs": "{}",
+                "is_active": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        component = Component.objects.get(model_number="AI-CREATE-10K")
+        self.assertEqual(component.category.full_path, "AI 测试/贴片电阻")
+        self.assertEqual(component.stock_quantity, 10)

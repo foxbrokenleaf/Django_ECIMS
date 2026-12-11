@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% from "components/_form_field.html" import form_field %}
+{% block title %}AI 添加元件 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('assistant:chat') }}" class="text-decoration-none">AI 库存助手</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">AI 添加元件</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-plus-square text-primary me-2"></i>AI 添加元件
+        </h1>
+        <p class="text-muted small mb-0">
+            描述元件名称、封装、参数等任意信息；AI 生成草稿，核对后再写入库存
+        </p>
+    </div>
+    <a href="{{ url('assistant:chat') }}" class="btn btn-light border">
+        <i class="bi bi-arrow-left me-1"></i> 返回对话
+    </a>
+</div>
+
+{% if not configured %}
+<div class="alert alert-warning">
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    你还没有配置 AI 接口。
+    <a href="{{ url('assistant:settings') }}" class="alert-link">去配置我的 AI 接口</a>
+</div>
+{% endif %}
+
+{% if mode == 'describe' %}
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-chat-left-text text-primary me-2"></i>描述要添加的元件
+            </div>
+            <form method="post" class="card-body">
+                {{ csrf_input }}
+                <input type="hidden" name="action" value="suggest">
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="aiComponentDescription">
+                        元件信息
+                    </label>
+                    <textarea name="description" id="aiComponentDescription" rows="5"
+                              class="form-control" required
+                              placeholder="例如：贴片电阻 0603 10kΩ 1% 1/10W，品牌不限">{{ description }}</textarea>
+                    <div class="form-text">
+                        可以只提供名称、封装、参数中的任意一项，AI 会尽量补全，空字段可在下一步手动填写。
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-stars me-1"></i>让 AI 生成草稿
+                </button>
+            </form>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-shield-check text-primary me-2"></i>确认后才会写入
+            </div>
+            <div class="card-body small text-muted">
+                <ul class="mb-0 ps-3">
+                    <li>AI 只生成草稿，不会直接修改库存。</li>
+                    <li>下一步可以修改所有字段。</li>
+                    <li>必须勾选“确认信息无误”后才会创建元件。</li>
+                    <li>品类路径不存在时会自动创建。</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="alert alert-info">
+    <i class="bi bi-info-circle me-1"></i>
+    AI 已生成草稿，请核对或修改后勾选确认，再添加到库存。
+</div>
+
+<form method="post" class="row g-3">
+    {{ csrf_input }}
+    <input type="hidden" name="action" value="create">
+    <input type="hidden" name="uid" value="{{ form.uid.value() or '' }}">
+    <input type="hidden" name="extra_specs" value="{{ form.extra_specs.value() or '{}' }}">
+
+    <div class="col-lg-8">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-pencil-square text-primary me-2"></i>确认元件信息
+            </div>
+            <div class="card-body">
+                {% if form.non_field_errors() %}
+                <div class="alert alert-danger">
+                    {% for error in form.non_field_errors() %}<div>{{ error }}</div>{% endfor %}
+                </div>
+                {% endif %}
+
+                <div class="row">
+                    <div class="col-md-6 mb-3">{{ form_field(form.name) }}</div>
+                    <div class="col-md-6 mb-3">{{ form_field(form.model_number) }}</div>
+
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label small text-muted mb-1" for="id_category_path">
+                            品类 <span class="text-danger">*</span>
+                        </label>
+                        {{ form.category }}
+                        <input type="text" name="category_path" id="id_category_path"
+                               class="form-control"
+                               value="{{ form.category_path.value() or '' }}"
+                               placeholder="如：无源元件/贴片电阻">
+                        <div class="form-text">可以修改 AI 建议的路径；不存在的层级会自动创建。</div>
+                        {% for error in form.category_path.errors %}
+                        <div class="text-danger small mt-1">{{ error }}</div>
+                        {% endfor %}
+                        {% for error in form.category.errors %}
+                        <div class="text-danger small mt-1">{{ error }}</div>
+                        {% endfor %}
+                    </div>
+
+                    <div class="col-md-6 mb-3">{{ form_field(form.manufacturer) }}</div>
+                    <div class="col-md-4 mb-3">{{ form_field(form.package) }}</div>
+                    <div class="col-md-4 mb-3">{{ form_field(form.mount_type) }}</div>
+                    <div class="col-md-4 mb-3">{{ form_field(form.value) }}</div>
+                    <div class="col-md-4 mb-3">{{ form_field(form.unit) }}</div>
+                    <div class="col-md-4 mb-3">{{ form_field(form.safety_stock) }}</div>
+                    <div class="col-md-4 mb-3">{{ form_field(form.initial_stock) }}</div>
+                    <div class="col-md-4 mb-3">{{ form_field(form.reference_price) }}</div>
+                    <div class="col-12 mb-3">{{ form_field(form.description) }}</div>
+                </div>
+
+                <div class="form-check mb-3">
+                    {{ form.is_active }}
+                    <label class="form-check-label" for="{{ form.is_active.id_for_label }}">
+                        {{ form.is_active.label }}
+                    </label>
+                </div>
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="confirmCreate"
+                           name="confirm" value="1" required>
+                    <label class="form-check-label" for="confirmCreate">
+                        我已确认以上信息无误，同意添加到库存
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body">
+                <button type="submit" class="btn btn-primary w-100">
+                    <i class="bi bi-check-lg me-1"></i>确认添加到库存
+                </button>
+                <a href="{{ url('assistant:add_component') }}"
+                   class="btn btn-light border w-100 mt-2">返回重新描述</a>
+            </div>
+        </div>
+        <div class="alert alert-light border small mt-3 mb-0">
+            <i class="bi bi-info-circle me-1"></i>
+            只有点击上方确认按钮后才会写入数据库；返回或关闭页面不会创建元件。
+        </div>
+    </div>
+</form>
+{% endif %}
+
+{% endblock %}

@@ -858,6 +858,34 @@ class ComponentViewTests(TestCase):
         self.assertContains(response, "贴片电阻 10kΩ")
         self.assertNotContains(response, "贴片电容 100nF")
 
+    def test_inline_price_update(self):
+        response = self.client.post(
+            reverse("components:component_price", args=[self.resistor.pk]),
+            {"price": "1.2345"},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["display"], "¥ 1.2345")
+        self.resistor.refresh_from_db()
+        self.assertEqual(str(self.resistor.reference_price), "1.2345")
+
+    def test_inline_price_rejects_invalid_value(self):
+        response = self.client.post(
+            reverse("components:component_price", args=[self.resistor.pk]),
+            {"price": "-1"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.json()["ok"])
+
+    def test_inline_price_requires_post_and_login(self):
+        self.client.logout()
+        response = self.client.post(
+            reverse("components:component_price", args=[self.resistor.pk]),
+            {"price": "1"},
+        )
+        self.assertEqual(response.status_code, 302)
+
     def test_list_filters_low_stock_only(self):
         response = self.client.get(reverse("components:component_list"), {"low_stock": "1"})
         html = response.content.decode()

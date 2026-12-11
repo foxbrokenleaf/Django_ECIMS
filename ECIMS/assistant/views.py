@@ -2,11 +2,21 @@
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
+
+from components.forms import ComponentForm
+from components.services import create_component_from_form
 
 from .forms import AIUserConfigForm
 from .models import AIUserConfig
-from .services import AIConfigError, AIRequestError, chat, get_user_config
+from .services import (
+    AIConfigError,
+    AIRequestError,
+    chat,
+    get_user_config,
+    suggest_component,
+)
 
 SESSION_KEY = "ai_chat_history"
 MAX_SESSION_MESSAGES = 20
@@ -44,6 +54,50 @@ def ai_chat(request):
         "config": config,
         "model": config.model if config else "",
         "api_base_url": config.api_base_url if config else "",
+    })
+
+
+@login_required
+def ai_add_component(request):
+    """通过 AI 描述生成元件草稿，用户确认后才写入库存。"""
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以通过 AI 添加元件。")
+
+    mode = "describe"
+    form = None
+    description = ""
+    payload = request.POST if request.method == "POST" else None
+    action = (payload.get("action") if payload else "") or "suggest"
+
+    if payload and action == "suggest":
+        description = (payload.get("description") or "").strip()
+        try:
+            draft = suggest_component(description, user=request.user)
+        except (AIConfigError, AIRequestError) as exc:
+            messages.error(request, str(exc))
+        else:
+            draft.setdefault("is_active", True)
+            form = ComponentForm(initial=draft)
+            mode = "confirm"
+    elif payload and action == "create":
+        form = ComponentForm(payload)
+        if not payload.get("confirm"):
+            messages.error(request, "请先勾选确认，然后再添加到库存。")
+        elif form.is_valid():
+            component = create_component_from_form(form, request.user)
+            messages.success(
+                request,
+                f"元件「{component.name}」已由 AI 草稿确认并添加。",
+            )
+            return redirect("components:component_detail", pk=component.pk)
+        mode = "confirm"
+
+    config = get_user_config(request.user)
+    return render(request, "assistant/add_component.html", {
+        "mode": mode,
+        "form": form,
+        "description": description,
+        "configured": bool(config and config.is_configured),
     })
 
 

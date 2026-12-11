@@ -1,4 +1,4 @@
-﻿# ECIMS 开发与维护指南
+# ECIMS 开发与维护指南
 
 > 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
 > 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（332 个用例）
+# 跑全部测试（341 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -160,7 +160,7 @@ Django_ECIMS/
 | `requisitions` | 入库申请、使用申请、报损申请的提交与审批 | `/requisitions/inbound/` 等 |
 | `labels` | 标签模板维护、预览、批量打印、扫码查询、Excel 导出 | `/labels/` |
 | `boms` | BOM 导入、保存、与当前库存对比、缺口/补货建议 | `/boms/` |
-| `assistant` | AI 库存分析对话；每个账户独立配置自己的 AI 接口 | `/assistant/`、`/assistant/settings/` |
+| `assistant` | AI 库存分析对话、AI 辅助添加元件；每个账户独立配置自己的 AI 接口 | `/assistant/`、`/assistant/settings/`、`/assistant/add-component/` |
 | `api` | 移动端 JSON API：登录、用户、品类/元件 CRUD、申请审批、标签打印/导出、BOM、AI | `/api/v1/` |
 
 > 新增应用时不要忘记在 `ECIMS/settings.py` 的 `INSTALLED_APPS` 中注册，
@@ -294,6 +294,7 @@ TEMPLATES = [
 | GET/POST | `/components/<int:pk>/edit/` | `components:component_edit` | 登录 |
 | GET/POST | `/components/<int:pk>/delete/` | `components:component_delete` | 登录（硬删除，流水级联删除） |
 | POST | `/components/<int:pk>/stock/` | `components:component_stock` | 登录 |
+| POST | `/components/<int:pk>/price/` | `components:component_price` | 登录；列表内联修改参考单价 |
 | GET | `/components/categories/` | `components:category_list` | 登录 |
 | GET | `/components/categories/tree/` | `components:category_tree` | 登录；树状展示与增删改入口 |
 | GET | `/components/categories/search/` | `components:category_search` | 登录；品类自动补全 JSON |
@@ -440,6 +441,7 @@ Authorization: Bearer <token>
 | POST | `/boms/<int:pk>/delete/` | `boms:bom_delete` | 登录 + 创建人/超级用户 |
 | GET/POST | `/assistant/` | `assistant:chat` | 登录 |
 | GET/POST | `/assistant/settings/` | `assistant:settings` | 登录（仅自己的配置） |
+| GET/POST | `/assistant/add-component/` | `assistant:add_component` | 登录 + 超级用户；AI 草稿确认后添加 |
 
 ---
 
@@ -1727,6 +1729,32 @@ def generate_category_code():
   查询参数后设置 `page` / `lpage` / `rpage` 并跳转；
 - 仍需保留上一页/下一页链接，并保留现有筛选参数。
 
+### 9.25 元件列表内联修改参考单价
+
+- 元件管理列表的「参考单价」单元格默认显示文本；
+- 点击后变成数字输入框；
+- `Enter` 保存当前行；`Tab` 保存当前行并自动进入下一行；
+- `Esc` 取消；
+- 保存通过 `POST /components/<id>/price/`，只更新 `reference_price`；
+- 前端逻辑在 `component_list.html` 的 `extra_js`，CSRF 从隐藏的
+  `#priceCsrf` 表单读取；
+- 后端：`components/views.py::component_price()`。
+
+### 9.26 AI 辅助添加元件
+
+- 页面：`/assistant/add-component/`（超级用户）；
+- 入口：AI 库存助手页右上角「AI 添加元件」；
+- 流程：
+  1. 用户输入名称、封装、参数等任意描述；
+  2. `assistant.services.suggest_component()` 调用当前用户自己的 AI
+     配置，要求返回元件字段 JSON；
+  3. 页面展示可编辑的确认表单；
+  4. 必须勾选「确认信息无误」并提交后，才调用
+     `components.services.create_component_from_form()` 写入库存；
+- AI 只生成草稿，不会直接落库；
+- 品类路径不存在时按现有逻辑自动创建；
+- 相关模板：`assistant/add_component.html`。
+
 ---
 
 ## 10. 测试与调试
@@ -1749,18 +1777,18 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**332 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**341 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `components/tests.py` | Jinja2 助手、品类/品类树/编辑页、筛选（逻辑与/品类路径）、网格视图、库存图表、增改删、库存登记、UID 行为 |
-| `components/test_storage.py` | 存放容器 CRUD、搜索、元件移入/移出 |
+| `components/tests.py` | Jinja2 助手、品类/品类树/编辑页、筛选（逻辑与/品类路径）、网格视图、内联单价、库存图表、增改删、库存登记、UID 行为 |
+| `components/test_storage.py` | 存放容器 CRUD、搜索、元件移入/移出、导出 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、筛选（逻辑与/品类路径）、导出/打印列表、导出（时间/多选）、扫码 |
 | `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
-| `assistant/tests.py` | 库存上下文、个人 AI 配置、对话服务（mock）、页面 |
+| `assistant/tests.py` | 库存上下文、个人 AI 配置、对话服务（mock）、AI 添加元件 |
 | `api/tests.py` | Token 认证、用户、品类/元件 CRUD、申请审批、标签、BOM、AI、出入库接口 |
 | `accounts/tests.py` | 登录/退出/权限 |
 
@@ -1900,7 +1928,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 用户列表、创建普通用户/超级用户（超级用户）；
 - 品类 CRUD（可展开列表 + 图形化品类树，名称过滤、编码自动生成）；
 - 批量在指定品类下新增子品类；
-- 元件 CRUD（列表/网格、搜索、详情、扫码、新增、编辑、删除、初始入库）；
+- 元件 CRUD（列表/网格、内联参考单价、搜索、详情、扫码、新增、编辑、删除、初始入库）；
 - 品类新增/编辑页支持上级品类动态搜索，编辑页为卡片式布局；
 - 存放管理：容器 CRUD、UUID、容器搜索、左右分栏元件移入/移出、导出单个/全部容器 Excel；
 - 品类管理/品类树：列表可展开收起、树形图、名称过滤；
@@ -1914,7 +1942,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 元件清单与打印记录的 Excel 导出（xlsx，支持时间筛选、勾选元件、双联）；
 - 品类树视图（树内新增子品类、编辑、删除、收起/展开）；
 - BOM 导入（xlsx/csv/XML 自定义映射）、列表、详情、缺口分析与删除；
-- AI 库存分析对话（每个账户独立配置 OpenAI 兼容接口）。
+- AI 库存分析对话（每个账户独立配置 OpenAI 兼容接口）、AI 辅助添加元件；
 
 30 秒试一下：
 
