@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（345 个用例）
+# 跑全部测试（349 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -288,6 +288,8 @@ TEMPLATES = [
 | GET | `/components/dashboard/` | `components:dashboard` | 登录；库存图表 |
 | GET/POST | `/components/create/` | `components:component_create` | 登录 + **超级用户** |
 | GET/POST | `/components/import/` | `components:component_import` | 登录 + **超级用户** |
+| GET/POST | `/components/import/prices/` | `components:component_price_import` | 登录 + **超级用户**；按 UID 更新单价 |
+| GET | `/components/import/prices/template/` | `components:component_price_import_template` | 登录 + **超级用户** |
 | GET | `/components/import/template/` | `components:component_import_template` | 登录 + **超级用户** |
 | POST | `/components/bulk-delete/` | `components:component_bulk_delete` | 登录（批量硬删除） |
 | GET | `/components/<int:pk>/` | `components:component_detail` | 登录 |
@@ -1767,6 +1769,19 @@ def generate_category_code():
 - 品类路径不存在时按现有逻辑自动创建；
 - 相关模板：`assistant/add_component.html`。
 
+### 9.27 按 UID 导入参考单价
+
+- 页面：`/components/import/prices/`（超级用户）；
+- 入口：批量导入页、元件管理页「导入单价」；
+- 模板：`/components/import/prices/template/`；
+- Excel/CSV 必填列：`元件UID`、`参考单价`；
+- 只按 UID 精确匹配已有元件，不新增、不删除元件；
+- 只更新 `reference_price`，不影响库存数量和流水；
+- 逐行校验：UID 无效/不存在、UID 重复、价格非法、价格超范围都会
+  写入错误明细并跳过该行；
+- 实现：`components/price_importers.py`；
+- 测试：`components/test_price_import.py`。
+
 ---
 
 ## 10. 测试与调试
@@ -1789,7 +1804,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**345 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**349 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 
@@ -1797,6 +1812,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 | --- | --- |
 | `components/tests.py` | Jinja2 助手、品类/品类树/编辑页、筛选（逻辑与/品类路径）、网格视图、内联单价、库存图表、增改删、库存登记、UID 行为 |
 | `components/test_storage.py` | 存放容器 CRUD、搜索、元件移入/移出、导出 |
+| `components/test_price_import.py` | 按 UID 导入参考单价、错误明细、权限 |
 | `requisitions/tests.py` | 申请提交、审批、编号生成、库存联动 |
 | `labels/tests.py` | 版面计算、打印服务（mock/DRY_RUN）、视图、筛选（逻辑与/品类路径）、导出/打印列表、导出（时间/多选）、扫码 |
 | `boms/tests.py` | BOM 表格/XML 导入、映射、缺口分析与删除权限 |
@@ -1946,6 +1962,7 @@ Copy-Item .\db.sqlite3 .\db.backup-$(Get-Date -Format yyyyMMdd-HHmmss).sqlite3
 - 品类管理/品类树：列表可展开收起、树形图、名称过滤；
 - 元件管理/标签打印筛选：关键词多词逻辑与、品类动态搜索；
 - 批量导入元件（xlsx/csv、逐行报错）与批量删除；
+- 按 UID 导入参考单价（xlsx/csv，只更新已有元件）；
 - 库存流水与出入库/盘点登记；
 - 入库、使用、报损申请：列表、提交、详情、取消、审批；
 - 标签模板 CRUD/启停、打印机检测、打印、预览、打印历史；
@@ -1989,6 +2006,8 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/components/" `
 | `api/tests.py` | 103 个接口测试 |
 | `components/services.py` | 新增元件、库存变动服务（网页与 API 共用） |
 | `components/importers.py` | 批量导入解析、逐行校验、导入模板生成 |
+| `components/price_importers.py` | 按 UID 导入参考单价 |
+| `components/test_price_import.py` | 单价导入测试 |
 | `components/storage_views.py` | 存放容器 CRUD、搜索、元件移入/移出 |
 | `components/storage_exports.py` | 容器/全部存放清单 Excel 导出 |
 | `components/test_storage.py` | 存放管理测试 |

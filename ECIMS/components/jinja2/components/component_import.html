@@ -21,9 +21,16 @@
             支持 .xlsx / .csv，单次最多 {{ max_rows }} 行；每行独立校验，失败的行不会影响其它行。
         </p>
     </div>
-    <a href="{{ url('components:component_import_template') }}" class="btn btn-light border">
-        <i class="bi bi-download me-1"></i> 下载导入模板
-    </a>
+    <div class="d-flex gap-2">
+        <a href="{{ url('components:component_price_import') }}"
+           class="btn btn-light border">
+            <i class="bi bi-currency-yen me-1"></i> 按 UID 导入单价
+        </a>
+        <a href="{{ url('components:component_import_template') }}"
+           class="btn btn-light border">
+            <i class="bi bi-download me-1"></i> 下载导入模板
+        </a>
+    </div>
 </div>
 
 <div class="row g-3">

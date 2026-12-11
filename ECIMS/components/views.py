@@ -20,6 +20,11 @@ from .importers import (
     import_components,
     xlsx_response,
 )
+from .price_importers import (
+    build_price_template,
+    import_reference_prices,
+    price_xlsx_response,
+)
 from .models import (
     Category,
     Component,
@@ -568,6 +573,47 @@ def component_import_template(request):
     if not request.user.is_superuser:
         raise PermissionDenied("只有超级用户可以下载导入模板。")
     return xlsx_response(build_import_template())
+
+
+@login_required
+def component_price_import(request):
+    """按元件 UID 导入参考单价（仅超级用户）。"""
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以导入参考单价。")
+
+    result = None
+    if request.method == "POST":
+        uploaded = request.FILES.get("file")
+        if uploaded is None:
+            messages.error(request, "请选择要导入的 .xlsx 或 .csv 文件。")
+        else:
+            try:
+                result = import_reference_prices(uploaded)
+            except ImportFileError as exc:
+                messages.error(request, str(exc))
+            else:
+                if result["updated"]:
+                    messages.success(
+                        request, f"成功更新 {result['updated']} 个元件的参考单价。",
+                    )
+                if result["failed"]:
+                    messages.warning(
+                        request,
+                        f"{result['failed']} 行更新失败，请查看下方错误明细。",
+                    )
+
+    return render(request, "components/component_price_import.html", {
+        "result": result,
+        "max_rows": MAX_IMPORT_ROWS,
+    })
+
+
+@login_required
+def component_price_import_template(request):
+    """下载按 UID 导入参考单价的模板（仅超级用户）。"""
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以下载单价导入模板。")
+    return price_xlsx_response(build_price_template())
 
 
 @login_required

@@ -14,6 +14,16 @@ urlpatterns = [
         views.component_import_template,
         name="component_import_template",
     ),
+    path(
+        "import/prices/",
+        views.component_price_import,
+        name="component_price_import",
+    ),
+    path(
+        "import/prices/template/",
+        views.component_price_import_template,
+        name="component_price_import_template",
+    ),
     path("bulk-delete/", views.component_bulk_delete, name="component_bulk_delete"),
     path("<int:pk>/", views.component_detail, name="component_detail"),
     path("<int:pk>/edit/", views.component_edit, name="component_edit"),

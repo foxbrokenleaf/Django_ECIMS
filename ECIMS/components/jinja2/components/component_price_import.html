@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}按 UID 导入参考单价 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:component_list') }}" class="text-decoration-none">元件管理</a>
+        </li>
+        <li class="breadcrumb-item">
+            <a href="{{ url('components:component_import') }}" class="text-decoration-none">批量导入</a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">按 UID 导入单价</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-currency-yen text-primary me-2"></i>按 UID 导入参考单价
+        </h1>
+        <p class="text-muted small mb-0">
+            上传包含「元件UID」和「参考单价」的表格，只更新已有元件，不新增或删除元件。
+        </p>
+    </div>
+    <a href="{{ url('components:component_price_import_template') }}"
+       class="btn btn-light border">
+        <i class="bi bi-download me-1"></i> 下载单价模板
+    </a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-file-earmark-arrow-up text-primary me-2"></i>选择文件
+            </div>
+            <form method="post" enctype="multipart/form-data" class="card-body">
+                {{ csrf_input }}
+                <div class="mb-3">
+                    <label class="form-label small text-muted mb-1" for="priceImportFile">
+                        导入文件 <span class="text-danger">*</span>
+                    </label>
+                    <input type="file" name="file" id="priceImportFile" class="form-control"
+                           accept=".xlsx,.csv" required>
+                    <div class="form-text">
+                        必填列：元件UID、参考单价；单次最多 {{ max_rows }} 行。
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-upload me-1"></i>开始更新单价
+                </button>
+                <a href="{{ url('components:component_import') }}"
+                   class="btn btn-light border">返回批量导入</a>
+            </form>
+        </div>
+
+        {% if result %}
+        <div class="card border-0 shadow-sm mt-3">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-clipboard-check text-primary me-2"></i>导入结果
+            </div>
+            <div class="card-body">
+                <div class="d-flex flex-wrap gap-4 small">
+                    <span>总行数 <strong class="text-dark">{{ result.total }}</strong></span>
+                    <span>更新成功 <strong class="text-success">{{ result.updated }}</strong></span>
+                    <span>失败 <strong class="text-danger">{{ result.failed }}</strong></span>
+                </div>
+                {% if result.errors %}
+                <div class="table-responsive mt-3">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr class="table-light">
+                                <th style="width: 70px;">行号</th>
+                                <th style="width: 300px;">UID</th>
+                                <th>提示</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for error in result.errors %}
+                            <tr>
+                                <td class="small text-muted">{{ error.row }}</td>
+                                <td class="small"><code>{{ error.uid|default("—", true) }}</code></td>
+                                <td class="small text-danger">{{ error.message }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if result.errors_truncated %}
+                <div class="form-text text-danger mt-2">仅显示前 {{ result.errors|length }} 条提示。</div>
+                {% endif %}
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-info-circle text-primary me-2"></i>填写规则
+            </div>
+            <div class="card-body small text-muted">
+                <ol class="mb-0 ps-3">
+                    <li>必须提供「元件UID」「参考单价」两列；</li>
+                    <li>UID 必须与库存中已有元件完全一致；</li>
+                    <li>单价范围 0 到 99999999.9999，最多 4 位小数；</li>
+                    <li>找不到 UID、UID 重复或单价非法的行会跳过；</li>
+                    <li>本功能只改参考单价，不影响库存数量和流水。</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="alert alert-light border small mt-3 mb-0">
+            <i class="bi bi-lightbulb me-1"></i>
+            不知道 UID？可以在元件详情页查看，或先从元件导出 Excel 中复制「元件UID」列。
+        </div>
+    </div>
+</div>
+
+{% endblock %}
