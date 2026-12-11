@@ -97,6 +97,26 @@ class AssistantServiceTests(TestCase):
         self.assertEqual(draft["category_path"], "无源元件/贴片电阻")
         self.assertEqual(draft["safety_stock"], "5")
         self.assertEqual(draft["reference_price"], "0.0100")
+        self.assertFalse(draft["category_exists"])
+
+    def test_suggest_component_includes_existing_categories(self):
+        captured = {}
+
+        def fake_post(messages, config):
+            captured["system"] = messages[0]["content"]
+            return {
+                "answer": '{"name":"电阻","category_path":"电阻"}',
+                "model": "test-model",
+                "usage": None,
+            }
+
+        with patch("assistant.services._post_chat", side_effect=fake_post):
+            draft = suggest_component("电阻", user=self.user)
+
+        self.assertIn("当前启用品类列表", captured["system"])
+        self.assertIn("- 电阻", captured["system"])
+        self.assertTrue(draft["category_exists"])
+        self.assertEqual(draft["category_path"], "电阻")
 
 
 class AssistantViewTests(TestCase):
@@ -214,6 +234,8 @@ class AssistantViewTests(TestCase):
         self.assertContains(response, "确认元件信息")
         self.assertContains(response, "AI-R-10K")
         self.assertContains(response, "确认添加到库存")
+        self.assertContains(response, "当前品类列表中没有完全匹配项")
+        self.assertContains(response, "aiCategoryOptions")
 
     def test_ai_add_component_requires_confirmation(self):
         self.client.force_login(self.superuser)

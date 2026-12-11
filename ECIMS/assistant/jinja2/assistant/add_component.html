@@ -112,10 +112,28 @@
                         </label>
                         {{ form.category }}
                         <input type="text" name="category_path" id="id_category_path"
-                               class="form-control"
+                               class="form-control" list="aiCategoryOptions"
                                value="{{ form.category_path.value() or '' }}"
                                placeholder="如：无源元件/贴片电阻">
-                        <div class="form-text">可以修改 AI 建议的路径；不存在的层级会自动创建。</div>
+                        <datalist id="aiCategoryOptions">
+                            {% for path in category_options %}
+                            <option value="{{ path }}"></option>
+                            {% endfor %}
+                        </datalist>
+                        <div class="form-text">优先选择现有品类；不存在的层级提交后会自动创建。</div>
+                        {% if category_exists == true %}
+                        <div class="alert alert-success py-2 px-2 small mt-2 mb-0">
+                            <i class="bi bi-check-circle me-1"></i>
+                            AI 建议的品类已存在，可直接使用。
+                        </div>
+                        {% elif category_exists == false %}
+                        <div class="alert alert-warning py-2 px-2 small mt-2 mb-0">
+                            <i class="bi bi-lightbulb me-1"></i>
+                            当前品类列表中没有完全匹配项，建议使用
+                            <strong>{{ form.category_path.value() }}</strong>；
+                            确认添加后会按该路径自动创建品类。
+                        </div>
+                        {% endif %}
                         {% for error in form.category_path.errors %}
                         <div class="text-danger small mt-1">{{ error }}</div>
                         {% endfor %}

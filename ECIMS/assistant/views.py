@@ -6,7 +6,8 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
 from components.forms import ComponentForm
-from components.services import create_component_from_form
+from components.services import create_component_from_form, find_category_by_path
+from components.models import Category
 
 from .forms import AIUserConfigForm
 from .models import AIUserConfig
@@ -66,6 +67,7 @@ def ai_add_component(request):
     mode = "describe"
     form = None
     description = ""
+    category_exists = None
     payload = request.POST if request.method == "POST" else None
     action = (payload.get("action") if payload else "") or "suggest"
 
@@ -77,10 +79,17 @@ def ai_add_component(request):
             messages.error(request, str(exc))
         else:
             draft.setdefault("is_active", True)
+            category_exists = draft.get("category_exists")
+            if category_exists is None:
+                category_exists = bool(
+                    find_category_by_path(draft.get("category_path", ""))
+                )
             form = ComponentForm(initial=draft)
             mode = "confirm"
     elif payload and action == "create":
         form = ComponentForm(payload)
+        category_path = (payload.get("category_path") or "").strip()
+        category_exists = bool(find_category_by_path(category_path))
         if not payload.get("confirm"):
             messages.error(request, "请先勾选确认，然后再添加到库存。")
         elif form.is_valid():
@@ -97,6 +106,12 @@ def ai_add_component(request):
         "mode": mode,
         "form": form,
         "description": description,
+        "category_exists": category_exists,
+        "category_options": [
+            category.full_path
+            for category in Category.objects.filter(is_active=True)
+            .order_by("name")[:500]
+        ],
         "configured": bool(config and config.is_configured),
     })
 

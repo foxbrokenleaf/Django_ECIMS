@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（341 个用例）
+# 跑全部测试（342 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -1746,12 +1746,16 @@ def generate_category_code():
 - 入口：AI 库存助手页右上角「AI 添加元件」；
 - 流程：
   1. 用户输入名称、封装、参数等任意描述；
-  2. `assistant.services.suggest_component()` 调用当前用户自己的 AI
-     配置，要求返回元件字段 JSON；
-  3. 页面展示可编辑的确认表单；
-  4. 必须勾选「确认信息无误」并提交后，才调用
+  2. `assistant.services.suggest_component()` 查询当前启用品类列表
+     （完整路径，最多 300 条）并放入提示词；
+  3. AI 优先匹配已有品类；没有合适品类时给出建议的新路径；
+  4. 服务端用 `find_category_by_path()` 判断 AI 建议的品类是否已存在，
+     并传给确认页；
+  5. 确认页显示「已存在」或「将自动创建」提示，并提供现有品类 datalist；
+  6. 用户核对并勾选「确认信息无误」后，才调用
      `components.services.create_component_from_form()` 写入库存；
 - AI 只生成草稿，不会直接落库；
+- AI 返回空品类时回退为建议路径 `待归类`，由用户修改；
 - 品类路径不存在时按现有逻辑自动创建；
 - 相关模板：`assistant/add_component.html`。
 
@@ -1777,7 +1781,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**341 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**342 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 

@@ -8,7 +8,8 @@ import urllib.request
 from django.db.models import F
 from django.utils import timezone
 
-from components.models import Component
+from components.models import Category, Component
+from components.services import find_category_by_path
 
 from .models import AIUserConfig
 
@@ -249,6 +250,22 @@ JSON 字段：
 4. 数值字段使用数字或数字字符串，不要带单位。
 """
 
+
+def _category_context():
+    """当前启用品类路径，供 AI 优先匹配或给出新建议。"""
+    paths = [
+        category.full_path
+        for category in Category.objects.filter(is_active=True)
+        .select_related(
+            "parent", "parent__parent", "parent__parent__parent",
+            "parent__parent__parent__parent",
+        )
+        .order_by("name")[:300]
+    ]
+    if not paths:
+        return "（当前没有任何品类）"
+    return "\n".join(f"- {path}" for path in paths)
+
 COMPONENT_DRAFT_FIELDS = (
     "name", "model_number", "manufacturer", "package", "value",
     "tolerance", "voltage_rating", "power_rating", "description",
@@ -287,7 +304,15 @@ def suggest_component(description, user=None):
         )
 
     messages = [
-        {"role": "system", "content": COMPONENT_DRAFT_PROMPT},
+        {
+            "role": "system",
+            "content": (
+                f"{COMPONENT_DRAFT_PROMPT}\n\n"
+                "当前启用品类列表（优先选择其中一个；若都不合适，"
+                "请给出新的建议品类路径，category_path 不得为空）：\n"
+                f"{_category_context()}"
+            ),
+        },
         {"role": "user", "content": description},
     ]
     result = _post_chat(messages, config)
@@ -313,4 +338,9 @@ def suggest_component(description, user=None):
         draft["safety_stock"] = "0"
     if not draft["reference_price"]:
         draft["reference_price"] = "0.0000"
+    if not draft["category_path"]:
+        draft["category_path"] = "待归类"
+    draft["category_exists"] = bool(
+        find_category_by_path(draft["category_path"])
+    )
     return draft
