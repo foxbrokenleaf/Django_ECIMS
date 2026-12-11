@@ -1,4 +1,4 @@
-# ECIMS 开发与维护指南
+﻿# ECIMS 开发与维护指南
 
 > 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
 > 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
@@ -45,7 +45,7 @@ cd F:\Django_proj\Django_ECIMS
 # 首次使用请创建管理员（网页端「用户中心」也需要先有超级用户）
 .\django\Scripts\python.exe ECIMS\manage.py createsuperuser
 
-# 跑全部测试（342 个用例）
+# 跑全部测试（345 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
 ```
 
@@ -1755,6 +1755,14 @@ def generate_category_code():
   6. 用户核对并勾选「确认信息无误」后，才调用
      `components.services.create_component_from_form()` 写入库存；
 - AI 只生成草稿，不会直接落库；
+- 元件名称会按易读规格名二次标准化：
+  - 电容：`C0402 1μF`
+  - 电阻：`R0603 10kΩ`
+  - 电感：`L0603 10μH`
+  - 名称格式为“类型字母 + 封装 + 参数值”；
+- 微单位统一：`uF` / `uf` / `µF` → `μF`，`uH` → `μH`，
+  `uΩ` / `uohm` → `μΩ`；`M`（兆）和 `m`（毫）保持不变；
+- 相关函数：`normalize_units()`、`standardize_component_name()`；
 - AI 返回空品类时回退为建议路径 `待归类`，由用户修改；
 - 品类路径不存在时按现有逻辑自动创建；
 - 相关模板：`assistant/add_component.html`。
@@ -1781,7 +1789,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test -k uid
 ```
 
-当前基线：**342 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
+当前基线：**345 个用例全部通过**。测试使用临时测试库，不会动 `db.sqlite3`。
 
 ### 10.2 测试文件分布
 

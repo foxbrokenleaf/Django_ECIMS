@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 
@@ -247,8 +248,73 @@ JSON 字段：
 1. 只填写用户提供或可以合理推断的信息，不确定的字段留空字符串；
 2. 不要编造具体型号、制造商或价格；
 3. category_path 不确定时留空，由用户在确认页手动选择/输入；
-4. 数值字段使用数字或数字字符串，不要带单位。
+4. 数值字段使用数字或数字字符串，不要带单位；
+5. name 使用简短的规格名：类型字母 + 封装 + 参数值。
+   电容：C0402 1μF；电阻：R0603 10kΩ；电感：L0603 10μH。
+   微单位统一写成 μF、μH、μΩ，不要写成 uF、uH、uΩ；
+   M 表示兆、m 表示毫，不要改写这两个前缀。
 """
+
+_MICRO_UNIT_RE = re.compile(
+    r"(?<=\d)\s*[uµμ]\s*(f|h|ohm|ω|a|v|w|s)\b",
+    re.IGNORECASE,
+)
+
+_MICRO_SUFFIX = {
+    "f": "F",
+    "h": "H",
+    "ohm": "Ω",
+    "ω": "Ω",
+    "a": "A",
+    "v": "V",
+    "w": "W",
+    "s": "S",
+}
+
+
+def normalize_units(text):
+    """把 uF/uH/uΩ 等统一为 μF/μH/μΩ；保留 M（兆）和 m（毫）。"""
+    if text is None:
+        return ""
+
+    def replace(match):
+        suffix = match.group(1).lower()
+        return "μ" + _MICRO_SUFFIX.get(suffix, match.group(1).upper())
+
+    return _MICRO_UNIT_RE.sub(replace, str(text))
+
+
+def _infer_component_prefix(name, value, category_path, description):
+    text = " ".join([name, value, category_path, description]).lower()
+    if "电容" in text or "capacitor" in text:
+        return "C"
+    if "电阻" in text or "resistor" in text or "ω" in text or "Ω" in text:
+        return "R"
+    if "电感" in text or "inductor" in text:
+        return "L"
+    if "二极管" in text or "diode" in text or "led" in text:
+        return "D"
+    return ""
+
+
+def standardize_component_name(draft):
+    """按“类型字母 + 封装 + 参数值”生成易读名称。"""
+    value = normalize_units(draft.get("value", ""))
+    if not value:
+        return normalize_units(draft.get("name", ""))
+
+    prefix = _infer_component_prefix(
+        draft.get("name", ""),
+        value,
+        draft.get("category_path", ""),
+        draft.get("description", ""),
+    )
+    if not prefix:
+        return normalize_units(draft.get("name", ""))
+
+    package = re.sub(r"\s+", "", draft.get("package", "") or "")
+    base = f"{prefix}{package}" if package else prefix
+    return normalize_units(f"{base} {value}")
 
 
 def _category_context():
@@ -296,6 +362,7 @@ def suggest_component(description, user=None):
         raise AIRequestError("请描述要添加的元件，例如：贴片电阻 0603 10kΩ。")
     if len(description) > 2000:
         raise AIRequestError("描述不能超过 2000 个字符。")
+    description = normalize_units(description)
 
     config = get_user_config(user)
     if config is None or not config.is_configured:
@@ -332,6 +399,9 @@ def suggest_component(description, user=None):
         if value is None:
             value = ""
         draft[field] = str(value).strip()
+    for field in ("value", "description", "tolerance", "voltage_rating", "power_rating"):
+        draft[field] = normalize_units(draft[field])
+    draft["name"] = standardize_component_name(draft)
     if not draft["unit"]:
         draft["unit"] = "个"
     if not draft["safety_stock"]:

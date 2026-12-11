@@ -14,6 +14,8 @@ from .services import (
     AIRequestError,
     build_inventory_context,
     chat,
+    normalize_units,
+    standardize_component_name,
     suggest_component,
 )
 
@@ -80,6 +82,48 @@ class AssistantServiceTests(TestCase):
         with self.assertRaises(AIRequestError):
             chat("   ", user=self.user)
 
+    def test_normalize_units_converts_micro_and_preserves_mega_milli(self):
+        text = "1uF 10uH 1uΩ 1uA 1mF 1MF 1mΩ 1MΩ 1µF"
+        self.assertEqual(
+            normalize_units(text),
+            "1μF 10μH 1μΩ 1μA 1mF 1MF 1mΩ 1MΩ 1μF",
+        )
+
+    def test_standardize_component_name(self):
+        capacitor = {
+            "name": "贴片电容",
+            "value": "1uF",
+            "package": "0402",
+            "category_path": "无源元件/贴片电容",
+            "description": "",
+        }
+        resistor = {
+            "name": "贴片电阻",
+            "value": "10kΩ",
+            "package": "0603",
+            "category_path": "无源元件/贴片电阻",
+            "description": "",
+        }
+        self.assertEqual(
+            standardize_component_name(capacitor), "C0402 1μF",
+        )
+        self.assertEqual(
+            standardize_component_name(resistor), "R0603 10kΩ",
+        )
+
+    def test_suggest_component_standardizes_name_and_units(self):
+        answer = (
+            '{"name":"贴片电容 1uF 0402","value":"1uF","package":"0402",'
+            '"category_path":"无源元件/贴片电容"}'
+        )
+        with patch("assistant.services._post_chat", return_value={
+            "answer": answer, "model": "test-model", "usage": None,
+        }):
+            draft = suggest_component("贴片电容 1uF 0402", user=self.user)
+
+        self.assertEqual(draft["name"], "C0402 1μF")
+        self.assertEqual(draft["value"], "1μF")
+
     def test_suggest_component_parses_fenced_json(self):
         answer = """```json
         {"name": "贴片电阻", "model_number": "", "package": "0603",
@@ -92,7 +136,7 @@ class AssistantServiceTests(TestCase):
         }):
             draft = suggest_component("贴片电阻 0603 10kΩ", user=self.user)
 
-        self.assertEqual(draft["name"], "贴片电阻")
+        self.assertEqual(draft["name"], "R0603 10kΩ")
         self.assertEqual(draft["package"], "0603")
         self.assertEqual(draft["category_path"], "无源元件/贴片电阻")
         self.assertEqual(draft["safety_stock"], "5")
