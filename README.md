@@ -27,6 +27,7 @@ ECIMS（Electronic Component Inventory Management System）是一个面向电子
 | 标签打印 | dtpweb 2.5 |
 | 局域网访问 | django-allow-cidr 0.8.0 |
 | 图像处理 | Pillow |
+| 生产服务 | Waitress 3.0（多线程 WSGI 服务器） |
 
 ## 快速开始
 
@@ -37,8 +38,10 @@ Django_ECIMS/
 ├── django/                       # 随项目提供的 Python 虚拟环境（未纳入 Git）
 ├── ECIMS/                        # Django 项目本体
 │   ├── manage.py
+│   ├── serve.py                  # Waitress 启动脚本
 │   ├── db.sqlite3
 │   └── <apps>/
+├── requirements.txt              # 固定版本依赖
 ├── ECIMS-开发与维护指南.md
 ├── ECIMS-移动端API文档.md
 └── README.md
@@ -51,10 +54,10 @@ Windows 下可以直接使用仓库旁的 `django/` 虚拟环境；也可以新�
 ```powershell
 cd F:\Django_proj\Django_ECIMS\ECIMS
 python -m venv ..\venv
-..\venv\Scripts\python.exe -m pip install Django==5.0 django-allow-cidr==0.8.0 openpyxl==3.1.5 dtpweb==2.5.20250212 Pillow
+..\venv\Scripts\python.exe -m pip install -r ..\requirements.txt
 ```
 
-> 说明：`dtpweb` 仅用于标签打印，`Pillow` 用于元件图片与标签渲染，`django-allow-cidr` 用于放行局域网访问。若仅在本机开发、不接打印机，可先跳过 `dtpweb`，并把 `DTPWEB_DRY_RUN` 设为 `True`。
+> 说明：`requirements.txt` 位于项目根目录，固定了 Django、openpyxl、dtpweb、Pillow、django-allow-cidr、Waitress 的版本。`dtpweb` 仅用于标签打印，`Pillow` 用于元件图片与标签渲染，`django-allow-cidr` 用于放行局域网访问。若仅在本机开发、不接打印机，可先跳过 `dtpweb`，并把 `DTPWEB_DRY_RUN` 设为 `True`。
 
 ### 2. 初始化数据库
 
@@ -82,6 +85,24 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ```
 
 项目默认通过 `ALLOWED_CIDR_NETS` 放行 `192.168.0.0/16`，如客户端在其它网段，请调整 `ECIMS/ECIMS/settings.py` 中的 `ALLOWED_CIDR_NETS` 或 `ALLOWED_HOSTS`。
+
+#### 使用 Waitress 长期运行
+
+`manage.py runserver` 仅适合开发调试。需要长期提供服务时，使用项目自带的 Waitress 启动脚本：
+
+```powershell
+cd F:\Django_proj\Django_ECIMS\ECIMS
+..\django\Scripts\python.exe serve.py
+# 默认监听 0.0.0.0:8000，8 个工作线程
+```
+
+可自定义地址、端口和线程数，也可以通过环境变量 `ECIMS_HOST`、`ECIMS_PORT`、`ECIMS_THREADS` 配置：
+
+```powershell
+..\django\Scripts\python.exe serve.py --host 127.0.0.1 --port 9000 --threads 4
+```
+
+Waitress 是跨平台纯 Python 服务器，同样适用于 Linux/PyInstaller 打包后的环境。
 
 ## 配置说明
 

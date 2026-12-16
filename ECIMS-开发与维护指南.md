@@ -1,4 +1,4 @@
-﻿# ECIMS 开发与维护指南
+# ECIMS 开发与维护指南
 
 > 项目：电子元件库存管理系统（Django + SQLite + Jinja2 + Bootstrap 5）
 > 环境：Python 3.11.5 / Django 5.0 / openpyxl 3.1.5 / dtpweb 2.5
@@ -47,6 +47,9 @@ cd F:\Django_proj\Django_ECIMS
 
 # 跑全部测试（349 个用例）
 .\django\Scripts\python.exe ECIMS\manage.py test
+
+# 长期/局域网运行：改用 Waitress（默认 0.0.0.0:8000，8 线程）
+.\django\Scripts\python.exe ECIMS\serve.py
 ```
 
 也可以在 `ECIMS\` 目录下执行，命令更短：
@@ -74,6 +77,7 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 | 前端 | Bootstrap 5.3 + Bootstrap Icons | 走 jsDelivr CDN，无本地静态文件 |
 | Excel 导出 | openpyxl | 导出元件标签清单、打印记录 |
 | 标签打印 | dtpweb | 调用本机/局域网标签打印机 |
+| 生产服务 | Waitress 3.0 | 多线程 WSGI 服务器；开发调试仍用 `runserver` |
 
 ### 2.2 目录结构
 
@@ -85,8 +89,10 @@ Django_ECIMS/
 │   ├── Scripts/python.exe        # ← 所有 manage.py 命令都用它
 │   ├── Lib/site-packages/        # Django、dtpweb、openpyxl、Pillow
 │   └── pyvenv.cfg
+├── requirements.txt              # 固定版本依赖（含 waitress）
 ├── ECIMS/                        # Django 项目
 │   ├── manage.py
+│   ├── serve.py                  # Waitress 启动脚本
 │   ├── db.sqlite3                # SQLite 数据库（已纳入版本库）
 │   ├── ECIMS/                    # 项目配置
 │   │   ├── settings.py           # 应用注册、模板、数据库、打印配置
