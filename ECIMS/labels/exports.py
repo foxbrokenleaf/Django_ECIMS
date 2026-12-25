@@ -1,4 +1,4 @@
-"""labels 应用 Excel 导出：把元件标签清单与打印记录生成 .xlsx 文件。
+"""labels 应用 Excel 导出：把元件标签清单生成 .xlsx 文件。
 
 页面上的列表都是分页展示的，导出时按当前筛选条件导出全部数据，方便
 离线核对、归档或交给其他系统使用。所有导出共用 ``build_workbook``，
@@ -55,22 +55,6 @@ COMPONENT_EXPORT_COLUMNS = (
     ("元件UID", 38),
     ("更新时间", 20),
 )
-
-PRINT_RECORD_EXPORT_COLUMNS = (
-    ("序号", 6),
-    ("打印时间", 20),
-    ("批次ID", 38),
-    ("元件名称", 24),
-    ("型号/料号", 18),
-    ("元件UID", 38),
-    ("标签模板", 18),
-    ("份数", 8),
-    ("打印机", 20),
-    ("打印状态", 10),
-    ("操作人", 12),
-    ("结果信息", 40),
-)
-
 
 def _safe_sheet_title(title):
     """清理工作表名称：去掉 Excel 不支持的字符并限制在 31 个字符内。"""
@@ -213,39 +197,6 @@ def build_component_workbook(components, dual=False):
     ]
     return build_workbook(
         COMPONENT_EXPORT_COLUMNS, rows, sheet_title="元件标签清单", dual=dual,
-    )
-
-
-def _print_record_row(index, record):
-    """把打印记录转换为一行导出数据，字段顺序与列定义一致。"""
-    operator = record.operator
-    return (
-        index,
-        record.created_at,
-        str(record.batch_id),
-        record.component_name,
-        record.component_model,
-        str(record.component_uid) if record.component_uid else "",
-        record.template_name,
-        record.copies,
-        record.printer_name,
-        record.get_status_display(),
-        operator.username if operator else "",
-        record.message,
-    )
-
-
-def build_print_record_workbook(records, dual=False):
-    """生成“标签打印记录”工作簿（记录顺序与传入顺序一致）。
-
-    ``dual=True`` 时生成左右两联并排的双联表。
-    """
-    rows = [
-        _print_record_row(index, record)
-        for index, record in enumerate(records, start=1)
-    ]
-    return build_workbook(
-        PRINT_RECORD_EXPORT_COLUMNS, rows, sheet_title="标签打印记录", dual=dual,
     )
 
 

@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.0/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 from django.contrib.messages import constants as message_constants
@@ -22,15 +23,54 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-m5hwi5h+noxlr_vrcfovp$ju=c)=zb3lim2e3kkwp3yvgc3@rm"
+SECRET_KEY = os.environ.get(
+    "ECIMS_SECRET_KEY",
+    "django-insecure-m5hwi5h+noxlr_vrcfovp$ju=c)=zb3lim2e3kkwp3yvgc3@rm",
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = False
 
-# 允许 192.168.1.0/24 整个网段访问
-ALLOWED_CIDR_NETS = ['192.168.0.0/16']
+# 允许局域网访问；可通过环境变量覆盖，用逗号分隔。
+ALLOWED_CIDR_NETS = [
+    value.strip()
+    for value in os.environ.get(
+        "ECIMS_ALLOWED_CIDR_NETS", "192.168.0.0/16",
+    ).split(",")
+    if value.strip()
+]
 
-ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
+ALLOWED_HOSTS = [
+    value.strip()
+    for value in os.environ.get(
+        "ECIMS_ALLOWED_HOSTS", "localhost,127.0.0.1",
+    ).split(",")
+    if value.strip()
+]
+
+
+# ---------------------------------------------------------------------------
+# HTTPS（可选）
+# ---------------------------------------------------------------------------
+# serve.py 以 --certfile/--keyfile 直接提供 HTTPS 时会自动设置 ECIMS_HTTPS=1；
+# 如果由 Nginx 等反向代理终止 TLS，请手动设置 ECIMS_HTTPS=1，并确保代理
+# 转发 X-Forwarded-Proto。HSTS 默认关闭，需要时设置 ECIMS_HSTS_SECONDS。
+ECIMS_HTTPS = os.environ.get("ECIMS_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"}
+if ECIMS_HTTPS:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = "same-origin"
+    SECURE_HSTS_SECONDS = int(os.environ.get("ECIMS_HSTS_SECONDS", "0"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
+    SECURE_HSTS_PRELOAD = False
+    CSRF_TRUSTED_ORIGINS = [
+        origin.strip()
+        for origin in os.environ.get("ECIMS_CSRF_TRUSTED_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
 
 
 # Application definition
@@ -58,6 +98,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "accounts.middleware.FirstRunSetupMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -158,17 +199,6 @@ LOGOUT_REDIRECT_URL = "/accounts/login/"
 
 # messages.error 默认标签是 error，Bootstrap 5 使用 danger 样式
 MESSAGE_TAGS = {message_constants.ERROR: "danger"}
-
-# ---------------------------------------------------------------------------
-# 标签打印（dtpweb）
-# ---------------------------------------------------------------------------
-# dtpweb 打印助手默认监听本机 127.0.0.1；如助手装在局域网另一台电脑，
-# 填写该电脑 IP（不是打印机 IP）。
-DTPWEB_IP = ""
-# 默认打印机名称（与 Windows 设备名称一致）；留空则使用检测到的第一台。
-DTPWEB_DEFAULT_PRINTER = ""
-# 演示模式：True 时不调用打印助手，仅记录打印结果，便于无打印机环境调试。
-DTPWEB_DRY_RUN = False
 
 # ---------------------------------------------------------------------------
 # 移动端 API（/api/v1/）

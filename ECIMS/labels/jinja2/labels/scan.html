@@ -4,7 +4,7 @@
 {% block content %}
 <nav aria-label="breadcrumb" class="mb-3">
     <ol class="breadcrumb small mb-0">
-        <li class="breadcrumb-item"><a href="{{ url('labels:home') }}" class="text-decoration-none">标签打印</a></li>
+        <li class="breadcrumb-item"><a href="{{ url('labels:home') }}" class="text-decoration-none">标签导出</a></li>
         <li class="breadcrumb-item active" aria-current="page">扫码查询</li>
     </ol>
 </nav>
@@ -82,14 +82,14 @@
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-body d-flex flex-column gap-2">
                         <div class="fw-semibold mb-1"><i class="bi bi-lightning-charge text-primary me-2"></i>快捷操作</div>
-                        <a href="{{ url('labels:preview', component.pk) }}" class="btn btn-primary">
-                            <i class="bi bi-upc-scan me-1"></i> 预览 / 打印标签
+                        <a href="{{ url('labels:export_components') }}?ids={{ component.pk }}" class="btn btn-primary">
+                            <i class="bi bi-file-earmark-excel me-1"></i> 导出标签清单
                         </a>
                         <a href="{{ url('components:component_detail', component.pk) }}" class="btn btn-light border">
                             <i class="bi bi-box-seam me-1"></i> 查看完整详情
                         </a>
                         <a href="{{ url('labels:home') }}" class="btn btn-light border">
-                            <i class="bi bi-tags me-1"></i> 返回标签打印
+                            <i class="bi bi-tags me-1"></i> 返回标签导出
                         </a>
                         <div class="text-muted small mt-2">
                             该页面由标签二维码跳转而来，可直接向管理员出示本页信息核对库存。

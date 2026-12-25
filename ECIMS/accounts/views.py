@@ -31,11 +31,48 @@ def _safe_next_url(request):
     return ""
 
 
+# ------------------------------------------------------------ 首次部署初始化
+
+
+def first_run_setup(request):
+    """首次部署：数据库还没有用户时创建第一个超级用户。"""
+
+    if User.objects.exists():
+        return redirect("accounts:login")
+
+    if request.method == "POST":
+        form = UserCreateForm(request.POST)
+        if form.is_valid():
+            cleaned = form.cleaned_data
+            user = User.objects.create_superuser(
+                username=cleaned["username"],
+                email=cleaned["email"],
+                password=cleaned["password1"],
+            )
+            authenticated = authenticate(
+                request,
+                username=cleaned["username"],
+                password=cleaned["password1"],
+            )
+            if authenticated is not None:
+                login(request, authenticated)
+            messages.success(request, "管理员账户创建成功，欢迎使用 ECIMS。")
+            return redirect(settings.LOGIN_REDIRECT_URL)
+    else:
+        form = UserCreateForm()
+
+    return render(request, "accounts/setup.html", {"form": form})
+
+
 # ------------------------------------------------------------ 任务一：创建用户
 
 
+@login_required(login_url="accounts:login")
 def user_create(request):
-    """创建普通用户：演示 User.objects.create_user()。"""
+    """创建普通用户：仅超级用户可操作。"""
+
+    if not request.user.is_superuser:
+        raise PermissionDenied("只有超级用户可以创建用户。")
 
     if request.method == "POST":
         form = UserCreateForm(request.POST)

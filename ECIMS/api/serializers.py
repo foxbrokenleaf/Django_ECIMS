@@ -138,63 +138,6 @@ def requisition_payload(apply_obj):
     }
 
 
-def label_template_payload(template):
-    return {
-        "id": template.pk,
-        "name": template.name,
-        "description": template.description,
-        "width_mm": str(template.width_mm),
-        "height_mm": str(template.height_mm),
-        "font_name": template.font_name,
-        "margin_mm": str(template.margin_mm),
-        "line_spacing_mm": str(template.line_spacing_mm),
-        "font_scale": str(template.font_scale),
-        "include_qr": template.include_qr,
-        "qr_content": template.qr_content,
-        "qr_content_display": template.get_qr_content_display(),
-        "qr_size_mm": str(template.qr_size_mm),
-        "qr_position": template.qr_position,
-        "qr_position_display": template.get_qr_position_display(),
-        "gap_type": template.gap_type,
-        "gap_type_display": template.get_gap_type_display(),
-        "gap_mm": str(template.gap_mm),
-        "show_value": template.show_value,
-        "show_package": template.show_package,
-        "show_stock": template.show_stock,
-        "show_location": template.show_location,
-        "show_batch": template.show_batch,
-        "show_manufacturer": template.show_manufacturer,
-        "show_category": template.show_category,
-        "default_copies": template.default_copies,
-        "is_default": template.is_default,
-        "is_active": template.is_active,
-        "created_at": _datetime(template.created_at),
-        "updated_at": _datetime(template.updated_at),
-    }
-
-
-def label_print_record_payload(record):
-    return {
-        "id": record.pk,
-        "batch_id": str(record.batch_id),
-        "component_id": record.component_id,
-        "component_name": record.component_name,
-        "component_model": record.component_model,
-        "component_uid": (
-            str(record.component_uid) if record.component_uid else None
-        ),
-        "template_id": record.template_id,
-        "template_name": record.template_name,
-        "copies": record.copies,
-        "printer_name": record.printer_name,
-        "status": record.status,
-        "status_display": record.get_status_display(),
-        "message": record.message,
-        "operator": record.operator.username if record.operator_id else None,
-        "created_at": _datetime(record.created_at),
-    }
-
-
 def bom_summary_payload(bom, item_count=None):
     return {
         "id": bom.pk,

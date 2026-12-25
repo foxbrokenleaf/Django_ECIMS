@@ -1,4 +1,4 @@
-"""标签打印/导出列表：保存在 session 中的元件选择清单。"""
+"""标签导出列表：保存在 session 中的元件选择清单。"""
 
 from components.models import Component
 

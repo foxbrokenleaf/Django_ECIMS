@@ -30,7 +30,8 @@
 {% if mode == 'superuser' %}
 <div class="alert alert-warning small">
     <i class="bi bi-exclamation-triangle me-1"></i>
-    超级用户拥有系统全部权限，请仅授予可信人员。第一个超级用户请使用
+    超级用户拥有系统全部权限，请仅授予可信人员。第一个管理员账户应在首次部署
+    时通过系统初始化页面创建；也可以使用
     <code>python manage.py createsuperuser</code> 命令创建。
 </div>
 {% endif %}

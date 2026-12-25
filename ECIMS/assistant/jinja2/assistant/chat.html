@@ -49,17 +49,29 @@
 
 <div class="card border-0 shadow-sm">
     <div class="card-body" id="chatBox" style="max-height: 58vh; overflow-y: auto;">
-        {% if history %}
-            {% for message in history %}
-            <div class="d-flex mb-3 {% if message.role == 'user' %}justify-content-end{% endif %}">
-                <div class="p-3 rounded-3 {% if message.role == 'user' %}bg-primary text-white{% else %}bg-light border{% endif %}"
-                     style="max-width: 85%; white-space: normal;">
-                    <div class="small fw-semibold mb-1 opacity-75">
-                        {% if message.role == 'user' %}我{% else %}AI 助手{% endif %}
+        {% if display_history %}
+            {% for message in display_history %}
+                {% if message.role == 'assistant' %}
+                    {% for segment in message.segments %}
+                    <div class="d-flex mb-2">
+                        <div class="p-3 rounded-3 bg-light border"
+                             style="max-width: 90%; width: fit-content;">
+                            <div class="small fw-semibold mb-1 opacity-75">
+                                AI 助手{% if segment.title %} · {{ segment.title }}{% endif %}
+                            </div>
+                            <div class="small">{{ segment.html }}</div>
+                        </div>
                     </div>
-                    <div class="small">{{ message.content|linebreaksbr }}</div>
+                    {% endfor %}
+                {% else %}
+                <div class="d-flex mb-3 justify-content-end">
+                    <div class="p-3 rounded-3 bg-primary text-white"
+                         style="max-width: 85%; white-space: normal;">
+                        <div class="small fw-semibold mb-1 opacity-75">我</div>
+                        <div class="small">{{ message.content|linebreaksbr }}</div>
+                    </div>
                 </div>
-            </div>
+                {% endif %}
             {% endfor %}
         {% else %}
             <div class="text-center text-muted py-5">

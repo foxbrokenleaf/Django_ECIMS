@@ -4,6 +4,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from assistant.forms import AIUserConfigForm
 from assistant.models import AIUserConfig
+from assistant.rendering import parse_answer_segments
 from assistant.services import AIConfigError, AIRequestError, chat
 
 from .auth import api_auth_required
@@ -111,6 +112,7 @@ def ai_chat(request):
 
     return json_response({
         "answer": result["answer"],
+        "segments": parse_answer_segments(result["answer"]),
         "model": result.get("model"),
         "usage": result.get("usage"),
     })

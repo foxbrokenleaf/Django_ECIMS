@@ -17,10 +17,100 @@ FORM_DATA = {
 }
 
 
-class UserCreateViewTests(TestCase):
-    """任务一：普通用户通过 create_user() 创建。"""
+class FirstRunSetupTests(TestCase):
+    """首次部署：无用户时自动进入创建管理员页面。"""
 
-    def test_get_renders_form_with_csrf(self):
+    def test_root_redirects_to_setup_when_no_users(self):
+        response = self.client.get(reverse("home"))
+        self.assertRedirects(response, reverse("accounts:setup"))
+
+    def test_login_redirects_to_setup_when_no_users(self):
+        response = self.client.get(reverse("accounts:login"))
+        self.assertRedirects(response, reverse("accounts:setup"))
+
+    def test_component_page_redirects_to_setup_when_no_users(self):
+        response = self.client.get(reverse("components:component_list"))
+        self.assertRedirects(response, reverse("accounts:setup"))
+
+    def test_api_returns_setup_required_when_no_users(self):
+        response = self.client.get("/api/v1/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["code"], "setup_required")
+
+    def test_setup_page_renders(self):
+        response = self.client.get(reverse("accounts:setup"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "首次部署初始化")
+        self.assertContains(response, 'name="username"')
+        self.assertContains(response, 'name="password1"')
+        self.assertContains(response, "csrfmiddlewaretoken")
+
+    def test_setup_creates_superuser_and_logs_in(self):
+        response = self.client.post(reverse("accounts:setup"), FORM_DATA)
+
+        self.assertRedirects(response, settings.LOGIN_REDIRECT_URL)
+        user = User.objects.get(username="zhangsan")
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.check_password(PASSWORD))
+        self.assertEqual(self.client.session["_auth_user_id"], str(user.pk))
+        self.assertEqual(self.client.get(reverse("components:component_list")).status_code, 200)
+
+    def test_setup_redirects_to_login_when_users_exist(self):
+        User.objects.create_user("existing", password=PASSWORD)
+        response = self.client.get(reverse("accounts:setup"))
+        self.assertRedirects(response, reverse("accounts:login"))
+
+    def test_setup_post_is_ignored_when_users_exist(self):
+        User.objects.create_superuser("root", "root@example.com", PASSWORD)
+        response = self.client.post(reverse("accounts:setup"), {
+            **FORM_DATA, "username": "second-root",
+        })
+        self.assertRedirects(response, reverse("accounts:login"))
+        self.assertFalse(User.objects.filter(username="second-root").exists())
+
+    def test_no_redirect_after_first_user_exists(self):
+        User.objects.create_user("existing", password=PASSWORD)
+        response = self.client.get(reverse("accounts:login"))
+        self.assertEqual(response.status_code, 200)
+
+
+class UserCreateViewTests(TestCase):
+    """创建普通用户：仅超级用户可操作。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.root = User.objects.create_superuser("root", "root@example.com", PASSWORD)
+        cls.member = User.objects.create_user("member", password=PASSWORD)
+
+    def setUp(self):
+        self.client.force_login(self.root)
+
+    def test_anonymous_redirected_to_login(self):
+        self.client.logout()
+        response = self.client.get(reverse("accounts:user_create"))
+        expected = f"{reverse('accounts:login')}?next={reverse('accounts:user_create')}"
+        self.assertRedirects(response, expected)
+
+    def test_anonymous_cannot_post(self):
+        self.client.logout()
+        response = self.client.post(reverse("accounts:user_create"), FORM_DATA)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/accounts/login/", response["Location"])
+        self.assertFalse(User.objects.filter(username="zhangsan").exists())
+
+    def test_normal_user_forbidden(self):
+        self.client.force_login(self.member)
+        response = self.client.get(reverse("accounts:user_create"))
+        self.assertEqual(response.status_code, 403)
+
+    def test_normal_user_cannot_post(self):
+        self.client.force_login(self.member)
+        response = self.client.post(reverse("accounts:user_create"), FORM_DATA)
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(User.objects.filter(username="zhangsan").exists())
+
+    def test_superuser_get_renders_form_with_csrf(self):
         response = self.client.get(reverse("accounts:user_create"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'name="username"')
@@ -28,10 +118,10 @@ class UserCreateViewTests(TestCase):
         self.assertContains(response, 'name="password2"')
         self.assertContains(response, "csrfmiddlewaretoken")
 
-    def test_post_creates_normal_user(self):
+    def test_superuser_post_creates_normal_user(self):
         response = self.client.post(reverse("accounts:user_create"), FORM_DATA)
 
-        self.assertRedirects(response, reverse("accounts:login"))
+        self.assertRedirects(response, reverse("accounts:dashboard"))
         user = User.objects.get(username="zhangsan")
         self.assertTrue(user.check_password(PASSWORD))
         self.assertEqual(user.email, "zhangsan@example.com")
@@ -214,7 +304,8 @@ class LoginRequiredTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "个人中心")
         self.assertContains(response, "zhaoliu")
-        # 普通用户看不到“创建超级用户”入口
+        # 普通用户看不到创建用户入口
+        self.assertNotContains(response, "创建普通用户")
         self.assertNotContains(response, "创建超级用户")
 
     def test_superuser_dashboard_shows_management_entry(self):
@@ -222,6 +313,7 @@ class LoginRequiredTests(TestCase):
         self.client.force_login(root)
         response = self.client.get(reverse("accounts:dashboard"))
 
+        self.assertContains(response, "创建普通用户")
         self.assertContains(response, "创建超级用户")
         self.assertContains(response, "最近注册的用户")
         self.assertContains(response, f"共 {User.objects.count()} 个账号")

@@ -10,6 +10,7 @@ from django.db.models import Count, F, Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from .forms import ComponentForm, StockAdjustForm
@@ -530,6 +531,91 @@ def component_list(request):
             "category_path": category_path,
             "mount_type": mount_type,
             "low_stock": low_stock,
+        },
+    })
+
+
+@login_required
+def stock_record_list(request):
+    """库存流水：列出所有数量变动记录（含操作人），支持筛选与分页。"""
+    qs = (
+        StockRecord.objects.select_related(
+            "component", "component__category", "operator",
+        )
+        .exclude(quantity=0)
+        .order_by("-created_at", "-pk")
+    )
+
+    keyword = (request.GET.get("q") or "").strip()
+    if keyword:
+        qs = qs.filter(
+            Q(component__name__icontains=keyword)
+            | Q(component__model_number__icontains=keyword)
+            | Q(operator__username__icontains=keyword)
+            | Q(remark__icontains=keyword)
+            | Q(batch_number__icontains=keyword)
+            | Q(storage_location__icontains=keyword)
+        )
+
+    record_type = (request.GET.get("record_type") or "").strip()
+    if record_type not in dict(StockRecord.RecordType.choices):
+        record_type = ""
+    if record_type:
+        qs = qs.filter(record_type=record_type)
+
+    operator = (request.GET.get("operator") or "").strip()
+    if operator.isdigit():
+        qs = qs.filter(operator_id=int(operator))
+    else:
+        operator = ""
+
+    component_id = (request.GET.get("component") or "").strip()
+    selected_component = None
+    if component_id.isdigit():
+        selected_component = Component.objects.filter(pk=int(component_id)).first()
+    if selected_component is not None:
+        qs = qs.filter(component_id=selected_component.pk)
+        component_id = str(selected_component.pk)
+    else:
+        component_id = ""
+
+    start_date_text = (request.GET.get("start_date") or "").strip()
+    start_date = parse_date(start_date_text) if start_date_text else None
+    if start_date is None:
+        start_date_text = ""
+    else:
+        qs = qs.filter(created_at__date__gte=start_date)
+
+    end_date_text = (request.GET.get("end_date") or "").strip()
+    end_date = parse_date(end_date_text) if end_date_text else None
+    if end_date is None:
+        end_date_text = ""
+    else:
+        qs = qs.filter(created_at__date__lte=end_date)
+
+    page_obj = Paginator(qs, PAGE_SIZE).get_page(request.GET.get("page"))
+    operators = list(
+        StockRecord.objects.filter(operator__isnull=False)
+        .order_by("operator__username")
+        .values_list("operator_id", "operator__username")
+        .distinct()
+    )
+
+    return render(request, "components/stock_record_list.html", {
+        "records": page_obj,
+        "page_obj": page_obj,
+        "is_paginated": page_obj.has_other_pages(),
+        "total_count": page_obj.paginator.count,
+        "record_types": StockRecord.RecordType.choices,
+        "operators": operators,
+        "selected_component": selected_component,
+        "filters": {
+            "q": keyword,
+            "record_type": record_type,
+            "operator": operator,
+            "component": component_id,
+            "start_date": start_date_text,
+            "end_date": end_date_text,
         },
     })
 

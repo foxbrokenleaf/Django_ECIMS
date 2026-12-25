@@ -1,9 +1,8 @@
 {% extends "base.html" %}
-{% block title %}标签打印 · ECIMS{% endblock %}
+{% block title %}标签导出 · ECIMS{% endblock %}
 
 {% block extra_head %}
 <style>
-    .print-settings { position: sticky; top: 16px; z-index: 3; }
     .component-check { width: 1.05rem; height: 1.05rem; cursor: pointer; }
     .component-row td { vertical-align: middle; }
     .component-name { font-weight: 600; color: #212529; }
@@ -16,26 +15,26 @@
 <nav aria-label="breadcrumb" class="mb-3">
     <ol class="breadcrumb small mb-0">
         <li class="breadcrumb-item"><a href="{{ url('components:component_list') }}" class="text-decoration-none">元件管理</a></li>
-        <li class="breadcrumb-item active" aria-current="page">标签打印</li>
+        <li class="breadcrumb-item active" aria-current="page">标签导出</li>
     </ol>
 </nav>
 
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
     <div>
-        <h1 class="h4 mb-1 fw-semibold"><i class="bi bi-tags text-primary me-2"></i>标签打印</h1>
+        <h1 class="h4 mb-1 fw-semibold"><i class="bi bi-file-earmark-excel text-primary me-2"></i>标签导出</h1>
         <p class="text-muted small mb-0">
-            从库存中选择元件，选择模板与打印机后批量打印；标签内容直接取自库存属性，二维码可用于扫码查询。
+            从库存中选择元件，导出元件标签清单 Excel（单联或双联，不受分页限制）。
         </p>
     </div>
     <div class="d-flex gap-2">
         <a href="{{ url('labels:list') }}" class="btn btn-outline-primary"
-           title="查看导出/打印列表">
-            <i class="bi bi-list-check me-1"></i> 列表
+           title="查看导出列表">
+            <i class="bi bi-list-check me-1"></i> 导出列表
             <span class="badge bg-primary ms-1">{{ label_list_count }}</span>
         </a>
         {% set single_export_query = querystring(page=None, layout=None) %}
         {% set dual_export_query = querystring(page=None, layout='dual') %}
-        <button type="submit" form="printForm" formmethod="post" formnovalidate
+        <button type="submit" form="exportForm" formmethod="post" formnovalidate
                 formaction="{{ url('labels:export_components') }}"
                 name="export_selected" value="1"
                 class="btn btn-outline-success"
@@ -67,7 +66,7 @@
                 </li>
                 <li><hr class="dropdown-divider"></li>
                 <li>
-                    <button type="submit" class="dropdown-item" form="printForm"
+                    <button type="submit" class="dropdown-item" form="exportForm"
                             formmethod="post" formnovalidate
                             formaction="{{ url('labels:export_components') }}"
                             name="export_selected" value="1">
@@ -75,7 +74,7 @@
                     </button>
                 </li>
                 <li>
-                    <button type="submit" class="dropdown-item" form="printForm"
+                    <button type="submit" class="dropdown-item" form="exportForm"
                             formmethod="post" formnovalidate
                             formaction="{{ url('labels:export_components') }}?layout=dual"
                             name="export_selected" value="1">
@@ -84,37 +83,8 @@
                 </li>
             </ul>
         </div>
-        <a href="{{ url('labels:template_list') }}" class="btn btn-light border">
-            <i class="bi bi-sliders me-1"></i> 标签模板
-        </a>
-        <a href="{{ url('labels:history') }}" class="btn btn-light border">
-            <i class="bi bi-clock-history me-1"></i> 打印记录
-        </a>
     </div>
 </div>
-
-{% if not printer_info.service_available %}
-    <div class="alert alert-warning d-flex align-items-start gap-2">
-        <i class="bi bi-exclamation-triangle-fill mt-1"></i>
-        <div>
-            <div class="fw-semibold">打印服务不可用</div>
-            <div class="small mb-0">{{ printer_info.error or '请检查 dtpweb 打印助手与打印机状态。' }}</div>
-        </div>
-    </div>
-{% elif not printer_info.printers %}
-    <div class="alert alert-warning">
-        <i class="bi bi-printer me-1"></i>{{ printer_info.error or '未检测到可用打印机。' }}
-    </div>
-{% endif %}
-
-{% if not templates %}
-    <div class="alert alert-warning">
-        <i class="bi bi-info-circle me-1"></i>
-        还没有启用中的标签模板，请先到
-        <a href="{{ url('labels:template_list') }}" class="alert-link">标签模板</a>
-        中创建或启用模板。
-    </div>
-{% endif %}
 
 <!-- 筛选 -->
 <div class="card border-0 shadow-sm mb-3 filter-card overflow-visible">
@@ -172,74 +142,9 @@
     </div>
 </div>
 
-<form method="post" action="{{ url('labels:print') }}" id="printForm">
+<form method="post" action="{{ url('labels:export_components') }}" id="exportForm">
     {{ csrf_input }}
     <input type="hidden" name="next" value="{{ request.get_full_path() }}">
-
-    <!-- 打印设置 -->
-    <div class="card border-0 shadow-sm mb-3 print-settings">
-        <div class="card-body">
-            <div class="row g-3 align-items-end">
-                <div class="col-md-3">
-                    <label class="form-label small text-muted mb-1" for="id_template">标签模板</label>
-                    <select class="form-select" id="id_template" name="template" required>
-                        {% if not templates %}
-                            <option value="">暂无可用模板</option>
-                        {% endif %}
-                        {% for t in templates %}
-                            <option value="{{ t.pk }}" data-default-copies="{{ t.default_copies }}"
-                                    {% if default_template and t.pk == default_template.pk %}selected{% endif %}>
-                                {{ t.name }}（{{ t.width_mm }}×{{ t.height_mm }}mm）
-                            </option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="col-md-2">
-                    <label class="form-label small text-muted mb-1" for="id_copies">每个元件份数</label>
-                    <input type="number" class="form-control" id="id_copies" name="copies"
-                           min="1" max="{{ form.copies.field.max_value }}"
-                           value="{{ form.copies.value() or 1 }}">
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label small text-muted mb-1" for="id_printer">
-                        打印机
-                        <a href="javascript:void(0)" id="refreshPrinters" class="text-decoration-none small ms-1"
-                           title="重新检测打印机"><i class="bi bi-arrow-clockwise"></i></a>
-                    </label>
-                    <select class="form-select" id="id_printer" name="printer"
-                            data-printers-url="{{ url('labels:printers') }}"
-                            data-default-printer="{{ printer_info.default_printer }}">
-                        <option value="">自动选择默认打印机</option>
-                        {% for p in printer_info.printers %}
-                            <option value="{{ p.key }}" {% if p.key == printer_info.default_printer %}selected{% endif %}>
-                                {{ p.name }}（{{ p.type_label }}）
-                            </option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="col-md-2">
-                    <div class="small text-muted mb-1">打印服务</div>
-                    <div id="printerStatus" class="small {% if printer_info.service_available %}text-success{% else %}text-danger{% endif %}">
-                        {% if printer_info.service_available %}
-                            <i class="bi bi-check-circle me-1"></i>{{ printer_info.default_printer_name or '就绪' }}
-                        {% else %}
-                            <i class="bi bi-exclamation-triangle me-1"></i>未连接
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="col-md-2 text-md-end">
-                    <button type="submit" class="btn btn-primary w-100" id="printButton"
-                            {% if not templates %}disabled{% endif %}>
-                        <i class="bi bi-printer me-1"></i>打印标签
-                    </button>
-                    <div class="small text-muted mt-1" id="selectionHint">已选 0 个元件</div>
-                </div>
-            </div>
-            <div class="alert alert-warning d-none mt-3 mb-0 py-2" id="selectionAlert">
-                <i class="bi bi-exclamation-triangle me-1"></i>请先勾选需要打印标签的元件。
-            </div>
-        </div>
-    </div>
 
     <!-- 元件列表 -->
     <div class="card border-0 shadow-sm">
@@ -252,6 +157,7 @@
                 <input class="form-check-input component-check" type="checkbox" id="checkAll">
                 <label class="form-check-label small" for="checkAll">全选本页</label>
             </div>
+            <div class="small text-muted" id="selectionHint">已选 0 个元件</div>
             <button type="submit" formaction="{{ url('labels:list_add') }}"
                     formmethod="post" formnovalidate
                     name="add_selected" value="1"
@@ -309,13 +215,9 @@
                                 <button type="submit" formaction="{{ url('labels:list_add') }}"
                                         formmethod="post" formnovalidate
                                         name="add_component" value="{{ component.pk }}"
-                                        class="btn btn-sm btn-light border" title="加入导出/打印列表">
+                                        class="btn btn-sm btn-light border" title="加入导出列表">
                                     <i class="bi bi-plus-square"></i>
                                 </button>
-                                <a href="{{ url('labels:preview', component.pk) }}"
-                                   class="btn btn-sm btn-light border" title="预览标签">
-                                    <i class="bi bi-eye"></i> 预览
-                                </a>
                                 <a href="{{ url('components:component_detail', component.pk) }}"
                                    class="btn btn-sm btn-light border" title="元件详情">
                                     <i class="bi bi-box-arrow-up-right"></i>
@@ -361,14 +263,16 @@
     </div>
 </form>
 
+<div class="alert alert-warning d-none mt-3 mb-0 py-2" id="selectionAlert">
+    <i class="bi bi-exclamation-triangle me-1"></i>请先勾选需要导出的元件。
+</div>
+
 {% endblock %}
 
-
 {% block extra_js %}
-{% include "labels/_printer_script.html" %}
 <script>
     (function () {
-        const form = document.getElementById("printForm");
+        const form = document.getElementById("exportForm");
         if (!form) return;
 
         const checks = Array.from(form.querySelectorAll(".js-component-check"));
@@ -376,12 +280,10 @@
         const hint = document.getElementById("selectionHint");
         const alertBox = document.getElementById("selectionAlert");
         const exportCount = document.getElementById("exportSelectedCount");
-        const copies = document.getElementById("id_copies");
-        const templateSelect = document.getElementById("id_template");
 
         function updateSelection() {
             const selected = checks.filter((item) => item.checked).length;
-            hint.textContent = `已选 ${selected} 个元件`;
+            if (hint) hint.textContent = `已选 ${selected} 个元件`;
             if (exportCount) exportCount.textContent = selected;
             if (selected > 0) alertBox.classList.add("d-none");
             if (checkAll) {
@@ -397,16 +299,10 @@
                 updateSelection();
             });
         }
-        if (templateSelect && copies) {
-            templateSelect.addEventListener("change", function () {
-                const option = templateSelect.selectedOptions[0];
-                if (option && option.dataset.defaultCopies) {
-                    copies.value = option.dataset.defaultCopies;
-                }
-            });
-        }
         form.addEventListener("submit", function (event) {
-            if (!checks.some((item) => item.checked)) {
+            const submitter = event.submitter;
+            if (submitter && submitter.name === "export_selected"
+                    && !checks.some((item) => item.checked)) {
                 event.preventDefault();
                 alertBox.classList.remove("d-none");
                 alertBox.scrollIntoView({ behavior: "smooth", block: "center" });

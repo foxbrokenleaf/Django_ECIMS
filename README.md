@@ -1,18 +1,18 @@
 # ECIMS 电子元件库存管理系统
 
-ECIMS（Electronic Component Inventory Management System）是一个面向电子研发团队的库存管理系统，基于 Django 5 + SQLite + Jinja2 + Bootstrap 5 构建。系统覆盖元件档案、库存流水、申请审批、标签打印、BOM 缺口分析、AI 库存助手和移动端 API。
+ECIMS（Electronic Component Inventory Management System）是一个面向电子研发团队的库存管理系统，基于 Django 5 + SQLite + Jinja2 + Bootstrap 5 构建。系统覆盖元件档案、库存流水、申请审批、标签导出、BOM 缺口分析、AI 库存助手和移动端 API。
 
 ## 功能特性
 
 - **元件管理**：品类树、元件档案、规格参数、数据手册/图片附件、关键字搜索（支持按 UUID 精确查询）。
-- **库存管理**：入库、出库、盘点、退料流水；库存变动统一经过事务与行锁，并同步 `stock_quantity`；低库存提醒。
+- **库存管理**：入库、出库、盘点、退料流水；库存变动统一经过事务与行锁，并同步 `stock_quantity`；低库存提醒；独立的「库存流水」页可按类型、操作人、元件、日期筛选，查看每笔数量变动及操作人。
 - **存放管理**：存放容器 CRUD，元件移入/移出容器，容器存放清单导出。
 - **批量导入导出**：通过 Excel/CSV 批量导入元件、按「元件UID」批量更新参考单价，支持下载模板与导出标签清单。
 - **申请单审批**：入库申请、使用申请、报损申请；支持取消、审批通过/驳回，审批通过后自动变更库存并写流水。
-- **标签打印**：自定义标签模板、可视化预览、批量打印（dtpweb）、打印记录追溯、扫码按 UID 定位元件。
+- **标签导出**：筛选库存元件并导出元件标签清单 Excel（单联/双联），支持导出列表；标签打印、模板维护、打印历史和打印接口已移除。
 - **BOM 管理**：导入 `.xlsx` / `.csv` / `.xml` BOM，自动匹配库内元件，计算缺口与安全库存补货建议。
-- **AI 库存助手**：OpenAI 兼容接口，支持多轮库存分析对话，以及 AI 辅助添加元件（确认后入库）；每个账户独立配置自己的 API Key。
-- **用户与权限**：登录、用户创建、个人中心；普通用户、审批人（staff）、超级用户分权；关键写操作仅超级用户可执行。
+- **AI 库存助手**：OpenAI 兼容接口，支持多轮库存分析对话，以及 AI 辅助添加元件（确认后入库）；回答按段落展示并进行表格化渲染；每个账户独立配置自己的 API Key。
+- **用户与权限**：登录、个人中心；普通用户、审批人（staff）、超级用户分权；创建用户/创建超级用户仅超级用户可操作。
 - **移动端 API**：`/api/v1/` 提供 Bearer Token 认证的 JSON API，覆盖查询、维护、申请、审批、标签与 BOM、AI 等能力。
 
 ## 技术栈
@@ -24,10 +24,9 @@ ECIMS（Electronic Component Inventory Management System）是一个面向电子
 | 模板 | Jinja2（业务页面）+ DjangoTemplates（admin、表单控件） |
 | 前端 | Bootstrap 5.3、Bootstrap Icons（jsDelivr CDN） |
 | Excel | openpyxl 3.1.5 |
-| 标签打印 | dtpweb 2.5 |
 | 局域网访问 | django-allow-cidr 0.8.0 |
 | 图像处理 | Pillow |
-| 生产服务 | Waitress 3.0（多线程 WSGI 服务器） |
+| 生产服务 | Waitress 3.0（HTTP）+ Hypercorn 0.18（HTTPS/TLS） |
 
 ## 快速开始
 
@@ -38,14 +37,53 @@ Django_ECIMS/
 ├── django/                       # 随项目提供的 Python 虚拟环境（未纳入 Git）
 ├── ECIMS/                        # Django 项目本体
 │   ├── manage.py
-│   ├── serve.py                  # Waitress 启动脚本
+│   ├── serve.py                  # HTTP/HTTPS 启动脚本
 │   ├── db.sqlite3
 │   └── <apps>/
+├── start.bat                     # Windows 一键启动脚本
+├── start.sh                      # Linux / macOS 一键启动脚本
 ├── requirements.txt              # 固定版本依赖
-├── ECIMS-开发与维护指南.md
-├── ECIMS-移动端API文档.md
+├── 部署-fnOS.md                  # fnOS / Linux 部署说明
+├── 维护手册.md                    # 运维与维护说明
+├── 开发API指南.md                 # /api/v1/ 接口指南
 └── README.md
 ```
+
+### 一键启动（推荐）
+
+Windows 双击 `start.bat`，或在命令行执行：
+
+```powershell
+cd F:\Django_proj\Django_ECIMS
+.\start.bat
+```
+
+Linux / macOS：
+
+```bash
+cd /path/to/Django_ECIMS
+chmod +x start.sh
+./start.sh
+```
+
+脚本会自动完成：
+
+- 按 `django/` → `venv/` → `.venv/` 的顺序查找虚拟环境，找不到时自动创建 `.venv`
+- 缺少依赖时执行 `pip install -r requirements.txt`
+- 启动前执行 `manage.py migrate --noinput`
+- 如果存在 `ECIMS/certs/ecims.crt` 与 `ECIMS/certs/ecims.key`，自动启用 HTTPS；否则使用 HTTP
+- 未设置 `ECIMS_SECRET_KEY` 时，`start.sh` 会自动生成并保存到 `.ecims_secret_key`（仅当前用户可读）
+- 其余参数原样传给 `serve.py`，例如 `.\start.bat --port 9000` 或 `./start.sh --port 9000`
+
+常用环境变量：
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `ECIMS_PYTHON` | 指定 Python 解释器路径，跳过自动查找 |
+| `ECIMS_SKIP_MIGRATE=1` | 跳过启动前的数据库迁移 |
+| `ECIMS_NO_PAUSE=1` | Windows 脚本结束时不再 `pause`（默认双击会暂停以便查看报错） |
+
+> 首次在没有虚拟环境的机器上运行时会创建 `.venv` 并安装依赖，需要联网。始终想用 HTTP（忽略已有证书）可在命令末尾加 `--http`。
 
 ### 1. 准备环境
 
@@ -57,17 +95,24 @@ python -m venv ..\venv
 ..\venv\Scripts\python.exe -m pip install -r ..\requirements.txt
 ```
 
-> 说明：`requirements.txt` 位于项目根目录，固定了 Django、openpyxl、dtpweb、Pillow、django-allow-cidr、Waitress 的版本。`dtpweb` 仅用于标签打印，`Pillow` 用于元件图片与标签渲染，`django-allow-cidr` 用于放行局域网访问。若仅在本机开发、不接打印机，可先跳过 `dtpweb`，并把 `DTPWEB_DRY_RUN` 设为 `True`。
+> 说明：`requirements.txt` 位于项目根目录，固定了 Django、Jinja2、openpyxl、Pillow、django-allow-cidr、Waitress、Hypercorn 的版本。标签打印已移除，`dtpweb` 不再是项目依赖；`Pillow` 用于元件图片处理，`django-allow-cidr` 用于放行局域网访问。
 
 ### 2. 初始化数据库
 
 ```powershell
 cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py migrate
-..\django\Scripts\python.exe manage.py createsuperuser
 ```
 
-仓库中已包含 `db.sqlite3`，如直接使用则通常无需再执行 `migrate`，但拉取更新后建议执行一次以同步迁移状态。
+仓库中的 `db.sqlite3` 当前已清空为仅包含表结构的空库。首次部署且数据库中没有用户时，
+访问系统会自动跳转到 `/accounts/setup/` 创建第一个管理员账户；创建完成后会自动登录并进入
+`/components/`。
+
+也可以使用命令行创建管理员（二者任选其一）：
+
+```powershell
+..\django\Scripts\python.exe manage.py createsuperuser
+```
 
 ### 3. 启动服务
 
@@ -76,7 +121,9 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py runserver
 ```
 
-浏览器打开 <http://127.0.0.1:8000/>，会自动跳转到元件列表 `/components/`。使用上一步创建的超级用户登录即可。
+浏览器打开 <http://127.0.0.1:8000/>：首次部署（数据库无用户）会自动跳转到
+`/accounts/setup/` 创建管理员账户；已有用户时会自动跳转到 `/components/`，
+使用管理员账户登录即可。
 
 需要让局域网内的手机或其它设备访问时：
 
@@ -104,20 +151,65 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 
 Waitress 是跨平台纯 Python 服务器，同样适用于 Linux/PyInstaller 打包后的环境。
 
+#### 启用 HTTPS
+
+Waitress 本身不支持 TLS，因此需要提供证书和私钥时，`serve.py` 会自动切换到 Hypercorn（Django ASGI 应用）监听 HTTPS。
+
+先生成自签名证书（把示例中的 IP 换成服务器实际局域网 IP；Windows 需已安装 OpenSSL）：
+
+```powershell
+cd F:\Django_proj\Django_ECIMS\ECIMS
+New-Item -ItemType Directory -Force certs | Out-Null
+openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout certs/ecims.key -out certs/ecims.crt -subj "/CN=ecims.local" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:192.168.1.10"
+```
+
+> 自签名证书仅适合内网测试；正式环境请使用受信任 CA 签发的证书。`certs/`、`*.key`、`*.pem` 已加入 `.gitignore`，不会提交私钥。
+
+启动 HTTPS 服务：
+
+```powershell
+..\django\Scripts\python.exe serve.py --certfile certs\ecims.crt --keyfile certs\ecims.key
+```
+
+浏览器访问 <https://127.0.0.1:8000/>，自签名证书会提示不受信任，确认继续即可。HTTPS 模式下 `serve.py` 会自动启用 Django 的安全 Cookie 和 HTTPS 跳转等配置；也可以设置 `ECIMS_CERTFILE`、`ECIMS_KEYFILE` 环境变量代替命令行参数。
+
+## 部署到 fnOS（Linux）
+
+完整的 Linux 打包、Python 3.11 虚拟环境、Waitress 启动、systemd 后台服务和数据备份说明见：
+
+**[部署-fnOS.md](部署-fnOS.md)**
+
+核心命令（在解压后的项目根目录）：
+
+```bash
+python3.11 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+ECIMS_SECRET_KEY="随机长字符串" ./start.sh
+```
+
 ## 配置说明
 
 主要配置位于 `ECIMS/ECIMS/settings.py`：
 
 | 配置项 | 说明 |
 | --- | --- |
-| `SECRET_KEY` | Django 密钥；生产环境请务必替换为随机值并通过环境变量/密钥管理注入 |
+| `SECRET_KEY` | Django 密钥；支持环境变量 `ECIMS_SECRET_KEY` 覆盖，生产环境请务必替换为随机值 |
 | `DEBUG` | 生产环境保持 `False`；本地调试可临时改为 `True` |
-| `ALLOWED_HOSTS` / `ALLOWED_CIDR_NETS` | 允许访问的主机名与局域网网段 |
-| `DTPWEB_IP` | 标签打印助手所在电脑的 IP；留空表示本机 `127.0.0.1` |
-| `DTPWEB_DEFAULT_PRINTER` | 默认打印机名称（与 Windows 设备名一致）；留空取检测到的第一台 |
-| `DTPWEB_DRY_RUN` | 演示模式：`True` 时不调用真实打印助手，仅记录结果，适合无打印机开发 |
+| `ALLOWED_HOSTS` / `ALLOWED_CIDR_NETS` | 允许访问的主机名/局域网网段；分别支持 `ECIMS_ALLOWED_HOSTS` / `ECIMS_ALLOWED_CIDR_NETS` 覆盖 |
+| `ECIMS_TRUSTED_PROXY` | Waitress 信任的反向代理地址/网段，默认 `127.0.0.1` |
 | `API_TOKEN_TTL_DAYS` | 移动端登录令牌有效期（天）；`0` 或 `None` 表示不过期 |
 | `MEDIA_ROOT` | 上传的数据手册、元件图片存放目录（默认 `ECIMS/media/`，已在 `.gitignore` 中忽略） |
+
+`serve.py` 支持以下环境变量（命令行参数优先）：
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `ECIMS_HOST` / `ECIMS_PORT` | 监听地址与端口，默认 `0.0.0.0` / `8000` |
+| `ECIMS_THREADS` | HTTP 模式下 Waitress 的线程数，默认 `8` |
+| `ECIMS_CERTFILE` / `ECIMS_KEYFILE` | HTTPS 证书与私钥路径；同时设置即启用 HTTPS |
+| `ECIMS_HTTPS` | 手动为其他启动方式（如反向代理终止 TLS）开启 HTTPS 安全配置 |
+| `ECIMS_HSTS_SECONDS` | HSTS 有效期（秒），默认 `0` 表示不发送；启用前请确认证书受信任 |
+| `ECIMS_CSRF_TRUSTED_ORIGINS` | 逗号分隔的额外可信来源，如 `https://ecims.example.com` |
 
 AI 库存助手的接口地址、API Key、模型等由每个用户在 `/assistant/settings/` 页面独立配置，保存在数据库中。
 
@@ -125,9 +217,11 @@ AI 库存助手的接口地址、API Key、模型等由每个用户在 `/assista
 
 ## 使用说明
 
-- 访问 `/components/` 管理品类与元件；超级用户可批量导入元件/价格、维护标签模板、创建用户。
+- 访问 `/components/` 管理品类与元件；超级用户可批量导入元件/价格、创建用户。
+- 首次部署且数据库中没有用户时，访问任意页面会自动跳转到 `/accounts/setup/` 创建管理员。
+- 访问 `/components/stock-records/`（侧边栏「库存流水」）查看每笔库存数量变动的操作人与明细。
 - 访问 `/requisitions/` 提交、审批入库/使用/报损申请。
-- 访问 `/labels/` 选择元件并打印标签，打印记录在 `/labels/history/` 查看。
+- 访问 `/labels/`（侧边栏「标签导出」）筛选元件并导出标签清单 Excel；支持导出列表和双联表格。
 - 访问 `/boms/` 导入 BOM 并查看缺口分析。
 - 访问 `/assistant/` 与 AI 对话，在 `/assistant/settings/` 配置 AI 接口，在 `/assistant/add-component/` 使用 AI 辅助添加元件。
 - 管理后台：`/admin/`。
@@ -139,12 +233,12 @@ cd F:\Django_proj\Django_ECIMS\ECIMS
 ..\django\Scripts\python.exe manage.py test
 ```
 
-测试覆盖各应用的核心业务流程（账号权限、库存流水、申请审批、标签、BOM、AI 配置、移动端 API 等）。
+测试覆盖各应用的核心业务流程（账号权限、库存流水、申请审批、标签导出、BOM、AI 配置、移动端 API 等）。
 
 ## 文档
 
-- [ECIMS 开发与维护指南](ECIMS-开发与维护指南.md)：项目结构、请求链路、数据模型、权限矩阵、功能扩展步骤与常见坑。
-- [ECIMS 移动端 API 文档](ECIMS-移动端API文档.md)：`/api/v1/` 接口说明、认证方式、请求/响应示例与错误码。
+- [维护手册](维护手册.md)：部署、配置、用户权限、日常维护、备份恢复与常见问题。
+- [开发 API 指南](开发API指南.md)：`/api/v1/` 接口说明、认证方式、请求/响应示例与错误码。
 
 ## 目录结构
 
@@ -154,7 +248,7 @@ ECIMS/
 ├── accounts/         # 登录、退出、用户创建、个人中心
 ├── components/       # 品类、元件、库存流水、存放容器、全局模板与 Jinja2 助手
 ├── requisitions/     # 入库 / 使用 / 报损申请与审批
-├── labels/           # 标签模板、预览、打印、扫码、导出
+├── labels/           # 标签导出、导出列表、扫码查询
 ├── boms/             # BOM 导入与缺口分析（xlsx / csv / xml）
 ├── assistant/        # AI 库存助手与用户 AI 配置
 ├── api/              # 移动端 JSON API（/api/v1/）

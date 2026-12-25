@@ -1,2 +1,15 @@
 django
 ECIMS/media/
+
+# HTTPS 证书与私钥，不要提交到版本库
+certs/
+ECIMS/certs/
+*.key
+*.pem
+
+# 本地 Python 虚拟环境
+.venv/
+venv/
+
+# 启动脚本自动生成的 Django 密钥
+.ecims_secret_key

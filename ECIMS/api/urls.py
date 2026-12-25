@@ -102,11 +102,6 @@ urlpatterns = [
         component_views.component_stock,
         name="component_stock",
     ),
-    path(
-        "components/<int:pk>/label-preview/",
-        label_views.label_preview,
-        name="label_preview",
-    ),
     # 申请单
     path(
         "requisitions/<str:kind>/",
@@ -128,44 +123,11 @@ urlpatterns = [
         requisition_views.apply_review,
         name="requisition_review",
     ),
-    # 标签
-    path("labels/printers/", label_views.printer_list, name="label_printers"),
-    path("labels/print/", label_views.label_print, name="label_print"),
-    path("labels/history/", label_views.label_history, name="label_history"),
-    path(
-        "labels/history/export/",
-        label_views.label_export_history,
-        name="label_export_history",
-    ),
+    # 标签（仅保留导出）
     path(
         "labels/export/components/",
         label_views.label_export_components,
         name="label_export_components",
-    ),
-    path(
-        "labels/templates/",
-        label_views.template_list,
-        name="label_template_list",
-    ),
-    path(
-        "labels/templates/create/",
-        label_views.template_create,
-        name="label_template_create",
-    ),
-    path(
-        "labels/templates/<int:pk>/",
-        label_views.template_detail,
-        name="label_template_detail",
-    ),
-    path(
-        "labels/templates/<int:pk>/edit/",
-        label_views.template_edit,
-        name="label_template_edit",
-    ),
-    path(
-        "labels/templates/<int:pk>/toggle/",
-        label_views.template_toggle,
-        name="label_template_toggle",
     ),
     # BOM
     path("boms/", bom_views.bom_list, name="bom_list"),

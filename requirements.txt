@@ -1,6 +1,7 @@
 Django==5.0
 django-allow-cidr==0.8.0
+Jinja2==3.1.6
 openpyxl==3.1.5
-dtpweb==2.5.20250212
 Pillow==12.3.0
 waitress==3.0.2
+hypercorn==0.18.0

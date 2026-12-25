@@ -2,6 +2,7 @@
 
 import io
 import uuid
+from datetime import datetime
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
@@ -1199,6 +1200,152 @@ class ComponentViewTests(TestCase):
         self.assertContains(response, "温度系数")
         # 类型徽章由 record_type_badge() 渲染
         self.assertContains(response, "bg-success-subtle")
+
+
+class StockRecordListViewTests(TestCase):
+    """库存流水页：仅展示数量变动、操作人与筛选条件。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        user_model = get_user_model()
+        cls.alice = user_model.objects.create_user(
+            username="alice", password="test-pass-123"
+        )
+        cls.bob = user_model.objects.create_user(
+            username="bob", password="test-pass-123"
+        )
+        cls.category = Category.objects.create(name="电阻", code="RES")
+        cls.resistor = Component.objects.create(
+            name="贴片电阻 10kΩ", model_number="RC0603-10K",
+            category=cls.category, package="0603",
+            stock_quantity=7, safety_stock=5,
+        )
+        cls.capacitor = Component.objects.create(
+            name="贴片电容 100nF", model_number="CC0603-100N",
+            category=cls.category, package="0603",
+            stock_quantity=2, safety_stock=5,
+        )
+        cls.in_record = StockRecord.objects.create(
+            component=cls.resistor, record_type=StockRecord.RecordType.IN,
+            quantity=10, quantity_after=10, operator=cls.alice,
+            remark="采购入库", batch_number="BATCH-IN",
+        )
+        cls.out_record = StockRecord.objects.create(
+            component=cls.resistor, record_type=StockRecord.RecordType.OUT,
+            quantity=-3, quantity_after=7, operator=cls.bob,
+            remark="生产领用",
+        )
+        cls.adjust_record = StockRecord.objects.create(
+            component=cls.capacitor, record_type=StockRecord.RecordType.ADJUST,
+            quantity=2, quantity_after=2, operator=cls.bob,
+            remark="盘盈调整", storage_location="A柜-01格",
+        )
+        cls.zero_record = StockRecord.objects.create(
+            component=cls.resistor, record_type=StockRecord.RecordType.ADJUST,
+            quantity=0, quantity_after=7, operator=cls.alice,
+            remark="零变动不应显示",
+        )
+        StockRecord.objects.filter(pk=cls.in_record.pk).update(
+            created_at=datetime(2026, 1, 1, 10, 0),
+        )
+        StockRecord.objects.filter(pk=cls.out_record.pk).update(
+            created_at=datetime(2026, 1, 2, 11, 0),
+        )
+        StockRecord.objects.filter(pk=cls.adjust_record.pk).update(
+            created_at=datetime(2026, 1, 3, 12, 0),
+        )
+
+    def setUp(self):
+        self.client.force_login(self.alice)
+
+    def test_requires_login(self):
+        self.client.logout()
+        response = self.client.get(reverse("components:stock_record_list"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/accounts/login/", response["Location"])
+
+    def test_lists_only_quantity_changes_with_operator(self):
+        response = self.client.get(reverse("components:stock_record_list"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "库存流水")
+        self.assertContains(response, "共 <strong class=\"text-dark\">3</strong> 条库存变动记录")
+        self.assertContains(response, "alice")
+        self.assertContains(response, "bob")
+        self.assertContains(response, "采购入库")
+        self.assertContains(response, "生产领用")
+        self.assertContains(response, "盘盈调整")
+        self.assertNotContains(response, "零变动不应显示")
+
+    def test_filters_by_record_type(self):
+        response = self.client.get(
+            reverse("components:stock_record_list"),
+            {"record_type": StockRecord.RecordType.OUT},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "生产领用")
+        self.assertNotContains(response, "采购入库")
+        self.assertNotContains(response, "盘盈调整")
+
+    def test_filters_by_operator(self):
+        response = self.client.get(
+            reverse("components:stock_record_list"),
+            {"operator": self.alice.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "采购入库")
+        self.assertNotContains(response, "生产领用")
+        self.assertNotContains(response, "盘盈调整")
+        self.assertContains(response, "共 <strong class=\"text-dark\">1</strong> 条库存变动记录")
+
+    def test_keyword_matches_component_and_operator(self):
+        response = self.client.get(
+            reverse("components:stock_record_list"), {"q": "盘盈"},
+        )
+        self.assertContains(response, "盘盈调整")
+        self.assertNotContains(response, "采购入库")
+
+        response = self.client.get(
+            reverse("components:stock_record_list"), {"q": "bob"},
+        )
+        self.assertContains(response, "生产领用")
+        self.assertContains(response, "盘盈调整")
+        self.assertNotContains(response, "采购入库")
+
+    def test_filters_by_component(self):
+        response = self.client.get(
+            reverse("components:stock_record_list"),
+            {"component": self.capacitor.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "盘盈调整")
+        self.assertContains(response, "当前仅显示元件")
+        self.assertNotContains(response, "采购入库")
+        self.assertNotContains(response, "生产领用")
+
+    def test_filters_by_date_range(self):
+        response = self.client.get(
+            reverse("components:stock_record_list"),
+            {"start_date": "2026-01-02"},
+        )
+        self.assertContains(response, "生产领用")
+        self.assertContains(response, "盘盈调整")
+        self.assertNotContains(response, "采购入库")
+
+        response = self.client.get(
+            reverse("components:stock_record_list"),
+            {"end_date": "2026-01-01"},
+        )
+        self.assertContains(response, "采购入库")
+        self.assertNotContains(response, "生产领用")
+        self.assertNotContains(response, "盘盈调整")
+
+    def test_invalid_filters_are_ignored(self):
+        response = self.client.get(
+            reverse("components:stock_record_list"),
+            {"record_type": "BOGUS", "operator": "x", "start_date": "not-a-date"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "共 <strong class=\"text-dark\">3</strong> 条库存变动记录")
 
 
 class ComponentImportViewTests(TestCase):

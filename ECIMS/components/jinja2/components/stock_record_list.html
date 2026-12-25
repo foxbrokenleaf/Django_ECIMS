@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% block title %}库存流水 · ECIMS{% endblock %}
+
+{% block content %}
+
+<!-- 页头 -->
+<div class="page-header d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-journal-text text-primary me-2"></i>库存流水
+        </h1>
+        <p class="text-muted small mb-0">
+            查看所有出入库、盘点、退料等数量变动记录及操作人
+        </p>
+    </div>
+</div>
+
+{% if selected_component %}
+<div class="alert alert-info d-flex justify-content-between align-items-center py-2 px-3 small">
+    <span>
+        当前仅显示元件
+        <a href="{{ url('components:component_detail', selected_component.pk) }}"
+           class="alert-link">{{ selected_component.name }}（{{ selected_component.model_number }}）</a>
+        的库存流水
+    </span>
+    <a href="{{ url('components:stock_record_list') }}" class="btn btn-sm btn-light border">查看全部</a>
+</div>
+{% endif %}
+
+<div class="card border-0 shadow-sm overflow-visible">
+    <!-- 筛选 -->
+    <div class="card-header bg-white border-bottom py-3">
+        <form method="get" action="{{ url('components:stock_record_list') }}" class="row g-2 align-items-end">
+            {% if filters.component %}
+                <input type="hidden" name="component" value="{{ filters.component }}">
+            {% endif %}
+            <div class="col-md-4">
+                <label class="form-label small text-muted mb-1" for="recordQ">关键字</label>
+                <input type="text" class="form-control" id="recordQ" name="q" value="{{ filters.q }}"
+                       placeholder="元件名称 / 型号 / 操作人 / 备注 / 批次">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="recordType">类型</label>
+                <select class="form-select" id="recordType" name="record_type">
+                    <option value="">全部类型</option>
+                    {% for value, label in record_types %}
+                        <option value="{{ value }}" {% if filters.record_type == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="recordOperator">操作人</label>
+                <select class="form-select" id="recordOperator" name="operator">
+                    <option value="">全部操作人</option>
+                    {% for op_id, op_name in operators %}
+                        <option value="{{ op_id }}" {% if filters.operator == op_id|string %}selected{% endif %}>{{ op_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="recordStart">开始日期</label>
+                <input type="date" class="form-control" id="recordStart" name="start_date"
+                       value="{{ filters.start_date }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="recordEnd">结束日期</label>
+                <input type="date" class="form-control" id="recordEnd" name="end_date"
+                       value="{{ filters.end_date }}">
+            </div>
+            <div class="col-12 d-flex align-items-center gap-2">
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-funnel"></i> 筛选
+                </button>
+                <a href="{{ url('components:stock_record_list') }}" class="btn btn-light border">重置</a>
+            </div>
+        </form>
+    </div>
+
+    <!-- 统计 -->
+    <div class="card-body py-2 small text-muted border-bottom">
+        共 <strong class="text-dark">{{ total_count }}</strong> 条库存变动记录
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr class="table-light">
+                    <th class="ps-4">操作时间</th>
+                    <th>元件</th>
+                    <th>类型</th>
+                    <th class="text-end">数量变化</th>
+                    <th class="text-end">变动后库存</th>
+                    <th>操作人</th>
+                    <th class="pe-4">备注 / 批次</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in records %}
+                <tr>
+                    <td class="ps-4 small text-muted text-nowrap">
+                        {{ r.created_at|date("Y-m-d H:i") }}
+                        <div class="text-muted" style="font-size: 11.5px;">#{{ r.pk }}</div>
+                    </td>
+                    <td>
+                        <a href="{{ url('components:component_detail', r.component.pk) }}"
+                           class="fw-semibold text-decoration-none">{{ r.component.name }}</a>
+                        <div class="small text-muted">
+                            <code>{{ r.component.model_number }}</code>
+                            {% if r.component.package %}
+                                <span class="ms-2">{{ r.component.package }}</span>
+                            {% endif %}
+                        </div>
+                    </td>
+                    <td>{{ record_type_badge(r) }}</td>
+                    <td class="text-end small fw-semibold {% if r.quantity < 0 %}text-danger{% else %}text-success{% endif %}">
+                        {% if r.quantity > 0 %}+{% endif %}{{ r.quantity }}
+                    </td>
+                    <td class="text-end small">{{ r.quantity_after }}</td>
+                    <td class="small">
+                        <span class="fw-medium">{{ r.operator.username if r.operator else "—" }}</span>
+                    </td>
+                    <td class="small text-muted pe-4">
+                        {% if r.remark %}{{ r.remark }}{% else %}—{% endif %}
+                        {% if r.batch_number %}
+                            <div class="text-muted">批次 {{ r.batch_number }}</div>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="7" class="text-center text-muted py-5">
+                        <i class="bi bi-inbox fs-3 d-block mb-2"></i>
+                        没有符合条件的库存流水。
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- 分页 -->
+    {% if is_paginated %}
+    <div class="card-footer bg-white border-top py-3">
+        <div class="d-flex flex-wrap justify-content-center align-items-center gap-3">
+        <nav>
+            <ul class="pagination pagination-sm justify-content-center mb-0">
+                {% if page_obj.has_previous() %}
+                    <li class="page-item">
+                        <a class="page-link" href="?{{ querystring(page=page_obj.previous_page_number()) }}">
+                            <i class="bi bi-chevron-left"></i>
+                        </a>
+                    </li>
+                {% else %}
+                    <li class="page-item disabled">
+                        <span class="page-link"><i class="bi bi-chevron-left"></i></span>
+                    </li>
+                {% endif %}
+
+                <li class="page-item active">
+                    <span class="page-link">
+                        {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}
+                    </span>
+                </li>
+
+                {% if page_obj.has_next() %}
+                    <li class="page-item">
+                        <a class="page-link" href="?{{ querystring(page=page_obj.next_page_number()) }}">
+                            <i class="bi bi-chevron-right"></i>
+                        </a>
+                    </li>
+                {% else %}
+                    <li class="page-item disabled">
+                        <span class="page-link"><i class="bi bi-chevron-right"></i></span>
+                    </li>
+                {% endif %}
+            </ul>
+        </nav>
+        {% set page_param = 'page' %}
+        {% include "components/_page_jump.html" %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+{% endblock %}

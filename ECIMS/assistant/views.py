@@ -11,6 +11,7 @@ from components.models import Category
 
 from .forms import AIUserConfigForm
 from .models import AIUserConfig
+from .rendering import render_answer_segments
 from .services import (
     AIConfigError,
     AIRequestError,
@@ -49,8 +50,19 @@ def ai_chat(request):
                 request.session[SESSION_KEY] = history[-MAX_SESSION_MESSAGES:]
                 return redirect("assistant:chat")
 
+    display_history = []
+    for message in history:
+        if message.get("role") == "assistant":
+            display_history.append({
+                **message,
+                "segments": render_answer_segments(message.get("content", "")),
+            })
+        else:
+            display_history.append({**message, "segments": []})
+
     return render(request, "assistant/chat.html", {
         "history": history,
+        "display_history": display_history,
         "configured": bool(config and config.is_configured),
         "config": config,
         "model": config.model if config else "",

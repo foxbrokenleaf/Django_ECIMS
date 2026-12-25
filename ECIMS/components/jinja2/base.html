@@ -156,15 +156,21 @@
                     </a>
                 </li>
                 <li class="nav-item">
+                    <a class="nav-link {{ nav_active('components:stock_record_list') }}"
+                       href="{{ url('components:stock_record_list') }}">
+                        <i class="bi bi-journal-text"></i> 库存流水
+                    </a>
+                </li>
+                <li class="nav-item">
                     <a class="nav-link {{ nav_active('components:storage') }}"
                        href="{{ url('components:storage_workspace') }}">
                         <i class="bi bi-archive"></i> 存放管理
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link {{ nav_active('labels:home', 'labels:history', 'labels:template', 'labels:preview', 'labels:scan') }}"
+                    <a class="nav-link {{ nav_active('labels:home', 'labels:list', 'labels:scan') }}"
                        href="{{ url('labels:home') }}">
-                        <i class="bi bi-tags"></i> 标签打印
+                        <i class="bi bi-file-earmark-excel"></i> 标签导出
                     </a>
                 </li>
                 <li class="nav-item">

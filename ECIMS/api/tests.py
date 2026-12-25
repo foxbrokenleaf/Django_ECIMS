@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
@@ -18,7 +18,6 @@ from boms.importers import BOM_HEADERS
 from boms.models import Bom
 from components.importers import IMPORT_HEADERS
 from components.models import Category, Component, StockRecord
-from labels.models import LabelPrintRecord, LabelTemplate
 from requisitions.models import ApplyStatus, InboundApply, OutboundApply
 
 from .models import ApiToken
@@ -1041,137 +1040,16 @@ class UserApiTests(ApiTestBase):
         self.assertTrue(payload["managed_users"])
 
 
-@override_settings(DTPWEB_DRY_RUN=True)
-class LabelApiTests(ApiTestBase):
+class LabelExportApiTests(ApiTestBase):
+    """标签打印已移除，仅保留元件标签清单导出接口。"""
+
     def setUp(self):
-        self.super_token = self.obtain_token("api-root")
-        self.user_token = self.obtain_token()
-
-    def create_template(self, **overrides):
-        payload = {
-            "name": "API 标签模板",
-            "width_mm": "40.0",
-            "height_mm": "30.0",
-        }
-        payload.update(overrides)
-        return self.json_request(
-            "post", "api:label_template_create", payload,
-            token=self.super_token,
-        )
-
-    def test_create_template(self):
-        response = self.create_template()
-        payload = response.json()
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(payload["name"], "API 标签模板")
-        self.assertEqual(payload["width_mm"], "40.0")
-        self.assertFalse(payload["is_default"])
-
-    def test_create_template_requires_superuser(self):
-        response = self.json_request(
-            "post", "api:label_template_create",
-            {"name": "无权限模板"}, token=self.user_token,
-        )
-        self.assertEqual(response.status_code, 403)
-
-    def test_edit_and_toggle_template(self):
-        template_id = self.create_template().json()["id"]
-
-        response = self.json_request(
-            "patch", "api:label_template_edit",
-            {"width_mm": "50.0"}, token=self.super_token,
-            args=[template_id],
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["width_mm"], "50.0")
-
-        response = self.json_request(
-            "post", "api:label_template_toggle", {},
-            token=self.super_token, args=[template_id],
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(response.json()["template"]["is_active"])
-
-    def test_printer_list(self):
-        response = self.json_request(
-            "get", "api:label_printers", token=self.user_token,
-        )
-        payload = response.json()
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(payload["service_available"])
-        self.assertTrue(payload["printers"])
-
-    def test_label_print_creates_records(self):
-        template = LabelTemplate.objects.create(
-            name="打印模板", width_mm=40, height_mm=30, is_default=True,
-        )
-        response = self.json_request(
-            "post", "api:label_print",
-            {"components": [self.component.pk], "template": template.pk,
-             "copies": 2},
-            token=self.user_token,
-        )
-        payload = response.json()
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["label_count"], 2)
-        self.assertEqual(len(payload["records"]), 1)
-
-        record = LabelPrintRecord.objects.get()
-        self.assertEqual(record.component, self.component)
-        self.assertEqual(record.copies, 2)
-        self.assertEqual(record.status, LabelPrintRecord.Status.SUCCESS)
-        self.assertEqual(str(record.component_uid), str(self.component.uid))
-
-    def test_label_print_requires_components(self):
-        response = self.json_request(
-            "post", "api:label_print", {}, token=self.user_token,
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["code"], "no_components")
-
-    def test_label_history_permissions(self):
-        LabelPrintRecord.objects.create(
-            component=self.component, component_name=self.component.name,
-            component_model=self.component.model_number,
-            component_uid=self.component.uid, copies=1,
-            operator=self.superuser, status=LabelPrintRecord.Status.SUCCESS,
-        )
-        LabelPrintRecord.objects.create(
-            component=self.component, component_name=self.component.name,
-            component_model=self.component.model_number,
-            component_uid=self.component.uid, copies=1,
-            operator=self.user, status=LabelPrintRecord.Status.SUCCESS,
-        )
-
-        normal = self.json_request(
-            "get", "api:label_history", token=self.user_token,
-        ).json()
-        self.assertEqual(normal["count"], 1)
-
-        admin = self.json_request(
-            "get", "api:label_history", token=self.super_token,
-        ).json()
-        self.assertEqual(admin["count"], 2)
-
-    def test_label_preview(self):
-        template = LabelTemplate.objects.create(
-            name="预览模板", width_mm=40, height_mm=30, is_default=True,
-        )
-        response = self.json_request(
-            "get", "api:label_preview", token=self.user_token,
-            args=[self.component.pk], query={"template": template.pk},
-        )
-        payload = response.json()
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(payload["template"]["id"], template.pk)
-        self.assertTrue(payload["layout"]["lines"])
+        self.token = self.obtain_token()
 
     def test_export_components_xlsx(self):
         response = self.client.get(
             reverse("api:label_export_components"),
-            headers=self.auth_headers(self.user_token),
+            headers=self.auth_headers(self.token),
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -1180,27 +1058,29 @@ class LabelApiTests(ApiTestBase):
         )
         self.assertIn("filename*=UTF-8''", response["Content-Disposition"])
 
-    def test_export_history_xlsx(self):
-        response = self.client.get(
-            reverse("api:label_export_history"),
-            headers=self.auth_headers(self.user_token),
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(
-            "spreadsheetml", response["Content-Type"],
-        )
-
     def test_export_components_only_selected(self):
         response = self.client.get(
             reverse("api:label_export_components"),
             {"ids": str(self.other_component.pk)},
-            headers=self.auth_headers(self.user_token),
+            headers=self.auth_headers(self.token),
         )
         self.assertEqual(response.status_code, 200)
         sheet = load_workbook(io.BytesIO(response.content)).active
         rows = list(sheet.iter_rows(min_row=2, values_only=True))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], self.other_component.name)
+
+    def test_export_components_dual_layout(self):
+        response = self.client.get(
+            reverse("api:label_export_components"),
+            {"layout": "dual"},
+            headers=self.auth_headers(self.token),
+        )
+        self.assertEqual(response.status_code, 200)
+        sheet = load_workbook(io.BytesIO(response.content)).active
+        header = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True))
+        self.assertIn("元件名称_1", header)
+        self.assertIn("元件名称_2", header)
 
     def test_export_requires_auth(self):
         response = self.client.get(reverse("api:label_export_components"))
@@ -1318,6 +1198,7 @@ class AiApiTests(ApiTestBase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["answer"], "建议补货 10 个")
+        self.assertEqual(response.json()["segments"][0]["blocks"][0]["type"], "paragraph")
 
     def test_ai_chat_requires_message(self):
         response = self.client.post(

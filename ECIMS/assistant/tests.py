@@ -3,12 +3,13 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from components.models import Category, Component
 
 from .models import AIUserConfig
+from .rendering import parse_answer_segments, render_answer_segments
 from .services import (
     AIConfigError,
     AIRequestError,
@@ -24,6 +25,52 @@ AI_CONFIG = {
     "api_key": "test-key",
     "model": "test-model",
 }
+
+
+class AssistantRenderingTests(SimpleTestCase):
+    """AI 回答分段与表格渲染。"""
+
+    def test_splits_segments_and_renders_table(self):
+        content = (
+            "# 优先处理清单\n\n"
+            "## 结论\n\n"
+            "- **XC7Z010** 库存仅 1 个\n"
+            "- **RK3308B** 无缓冲\n\n"
+            "## 明细\n\n"
+            "| 型号 | 当前库存 | 安全库存 |\n"
+            "|---|---:|---:|\n"
+            "| XC7Z010 | 1 | 1 |\n"
+            "| EP4CE6 | 0 | 5 |\n"
+        )
+        segments = parse_answer_segments(content)
+        titles = [segment["title"] for segment in segments]
+        self.assertIn("结论", titles)
+        self.assertIn("明细", titles)
+        table_segment = next(segment for segment in segments if segment["title"] == "明细")
+        self.assertEqual(table_segment["blocks"][0]["type"], "table")
+        self.assertEqual(table_segment["blocks"][0]["headers"], ["型号", "当前库存", "安全库存"])
+        self.assertEqual(len(table_segment["blocks"][0]["rows"]), 2)
+
+        rendered = "".join(
+            segment["html"] for segment in render_answer_segments(content)
+        )
+        self.assertIn("<table", rendered)
+        self.assertIn("<strong>XC7Z010</strong>", rendered)
+        self.assertIn("<li>", rendered)
+        self.assertNotIn("| XC7Z010 |", rendered)
+
+    def test_escapes_html_and_renders_plain_text(self):
+        rendered = "".join(
+            segment["html"]
+            for segment in render_answer_segments("<script>alert(1)</script>")
+        )
+        self.assertNotIn("<script>", rendered)
+        self.assertIn("&lt;script&gt;", rendered)
+
+        segments = parse_answer_segments("只有一段普通回答")
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0]["title"], "")
+        self.assertEqual(segments[0]["blocks"][0]["type"], "paragraph")
 
 
 class AssistantServiceTests(TestCase):
@@ -203,6 +250,25 @@ class AssistantViewTests(TestCase):
         self.assertEqual(history[0], {"role": "user", "content": "怎么补货"})
         self.assertEqual(history[1]["role"], "assistant")
         self.assertEqual(history[1]["content"], "建议补货")
+
+    def test_renders_segmented_answer_with_table(self):
+        self.client.force_login(self.user)
+        answer = (
+            "## 结论\n\n优先处理高价值低库存元件。\n\n"
+            "## 明细\n\n| 型号 | 库存 |\n|---|---:|\n| AI-R-1 | 1 |"
+        )
+        with patch("assistant.views.chat", return_value={
+            "answer": answer, "model": "test-model", "usage": None,
+        }):
+            response = self.client.post(
+                reverse("assistant:chat"), {"message": "分析库存"}, follow=True,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "<table")
+        self.assertContains(response, "AI-R-1")
+        self.assertContains(response, "结论")
+        self.assertNotContains(response, "# 结论")
+        self.assertNotContains(response, "| 型号 |")
 
     def test_settings_saves_user_config(self):
         self.client.force_login(self.user)
