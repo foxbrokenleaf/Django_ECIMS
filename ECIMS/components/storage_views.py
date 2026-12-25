@@ -4,12 +4,15 @@ from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
+
+from accounts.roles import is_warehouse_admin
 
 from .forms import StorageContainerForm
 from .models import (
@@ -110,6 +113,8 @@ def storage_container_search(request):
 
 @login_required
 def storage_container_create(request):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以新建存放容器。")
     if request.method == "POST":
         form = StorageContainerForm(request.POST)
         if form.is_valid():
@@ -130,6 +135,8 @@ def storage_container_create(request):
 
 @login_required
 def storage_container_edit(request, pk):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以编辑存放容器。")
     container = get_object_or_404(StorageContainer, pk=pk)
     old_location = container.storage_grid or container.name
 
@@ -155,6 +162,8 @@ def storage_container_edit(request, pk):
 
 @login_required
 def storage_container_delete(request, pk):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以删除存放容器。")
     container = get_object_or_404(StorageContainer, pk=pk)
     if request.method == "POST":
         name = container.name
@@ -265,6 +274,8 @@ def storage_export(request, pk):
 @login_required
 @require_POST
 def storage_assign(request):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以调整元件存放位置。")
     container_id = (request.POST.get("container") or "").strip()
     container = None
     if container_id.isdigit():

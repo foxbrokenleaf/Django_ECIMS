@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% from "accounts/_form_field.html" import form_field %}
+
+{% block title %}更新固件 · ECIMS{% endblock %}
+
+{% block content %}
+
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small mb-0">
+        <li class="breadcrumb-item"><a href="{{ url('accounts:dashboard') }}" class="text-decoration-none">用户中心</a></li>
+        <li class="breadcrumb-item active" aria-current="page">更新固件</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h4 mb-1 fw-semibold">
+            <i class="bi bi-cloud-arrow-up text-primary me-2"></i>更新固件
+        </h1>
+        <p class="text-muted small mb-0">
+            上传新的 ECIMS 部署包，替换程序文件；数据库、media、证书和虚拟环境不会被覆盖。
+        </p>
+    </div>
+    <a href="{{ url('accounts:dashboard') }}" class="btn btn-light border">
+        <i class="bi bi-arrow-left me-1"></i> 返回用户中心
+    </a>
+</div>
+
+<div class="alert alert-warning small">
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    <strong>仅运维管理员可使用。</strong>
+    请上传 clean 部署包（.zip / .tar.gz / .tgz，最大 100MB）。
+    不要使用包含数据库的 full 包进行更新；更新过程会自动跳过
+    <code>ECIMS/db.sqlite3</code>、<code>ECIMS/media/</code>、<code>ECIMS/certs/</code> 等数据路径。
+    更新期间请勿进行其他操作。
+</div>
+
+<div class="row justify-content-center">
+    <div class="col-xl-9">
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-header bg-white py-3 fw-semibold">
+                <i class="bi bi-upload text-primary me-2"></i>选择更新包
+            </div>
+            <div class="card-body">
+                <form method="post" enctype="multipart/form-data" novalidate>
+                    {{ csrf_input }}
+
+                    <div class="mb-3">
+                        {{ form_field(form.package) }}
+                    </div>
+
+                    <div class="form-check mb-2">
+                        {{ form.install_requirements }}
+                        <label class="form-check-label small" for="{{ form.install_requirements.id_for_label }}">
+                            {{ form.install_requirements.label }}
+                        </label>
+                    </div>
+                    <div class="form-check mb-2">
+                        {{ form.run_migrations }}
+                        <label class="form-check-label small" for="{{ form.run_migrations.id_for_label }}">
+                            {{ form.run_migrations.label }}
+                        </label>
+                    </div>
+                    <div class="form-check mb-3">
+                        {{ form.auto_restart }}
+                        <label class="form-check-label small" for="{{ form.auto_restart.id_for_label }}">
+                            {{ form.auto_restart.label }}
+                        </label>
+                        <div class="form-text">
+                            仅在 Linux 且当前进程由 <code>serve.py</code> 启动时生效；
+                            不勾选或无法自动重启时，请手动重启 ECIMS 服务。
+                        </div>
+                    </div>
+
+                    <div class="form-check mb-3">
+                        {{ form.confirm }}
+                        <label class="form-check-label small" for="{{ form.confirm.id_for_label }}">
+                            {{ form.confirm.label }}
+                        </label>
+                        {% for error in form.confirm.errors %}
+                            <div class="text-danger small mt-1">{{ error }}</div>
+                        {% endfor %}
+                    </div>
+
+                    {% for error in form.non_field_errors() %}
+                        <div class="alert alert-danger py-2 small">{{ error }}</div>
+                    {% endfor %}
+
+                    <button type="submit" class="btn btn-primary shadow-sm">
+                        <i class="bi bi-cloud-arrow-up me-1"></i> 开始更新
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        {% if error %}
+        <div class="alert alert-danger">
+            <div class="fw-semibold mb-1"><i class="bi bi-x-circle me-1"></i>更新失败</div>
+            <div class="small" style="white-space: pre-wrap;">{{ error }}</div>
+            {% if backup_dir %}
+                <div class="small mt-2">
+                    本次更新的备份目录：<code>{{ backup_dir }}</code>
+                </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if result %}
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-header bg-white py-3 fw-semibold text-success">
+                <i class="bi bi-check-circle me-2"></i>更新完成
+            </div>
+            <div class="card-body">
+                <div class="small mb-2">
+                    已更新 <strong>{{ result.applied|length }}</strong> 个文件
+                    {% if result.skipped %}
+                        ，跳过 <strong>{{ result.skipped|length }}</strong> 个受保护文件
+                    {% endif %}
+                    。
+                </div>
+                <div class="small mb-2">
+                    备份目录：<code>{{ result.backup_dir }}</code>
+                </div>
+                {% for warning in result.warnings %}
+                    <div class="alert alert-warning py-2 small mb-2">{{ warning }}</div>
+                {% endfor %}
+
+                {% if result.auto_restart %}
+                    <div class="alert alert-info py-2 small mb-2">
+                        <i class="bi bi-arrow-repeat me-1"></i>
+                        服务将在约 3 秒后自动重启，请稍后刷新页面确认新版本。
+                    </div>
+                {% else %}
+                    <div class="alert alert-info py-2 small mb-2">
+                        <i class="bi bi-info-circle me-1"></i>
+                        请手动重启 ECIMS 服务使新代码生效：
+                        <code>sudo systemctl restart {{ restart_service or '<你的服务名>' }}</code>
+                    </div>
+                {% endif %}
+
+                {% if result.requirements_output %}
+                <details class="small mb-2">
+                    <summary>依赖安装输出</summary>
+                    <pre class="bg-light border rounded p-2 mt-2 mb-0" style="max-height: 260px; overflow: auto;">{{ result.requirements_output }}</pre>
+                </details>
+                {% endif %}
+                {% if result.migrate_output %}
+                <details class="small mb-2">
+                    <summary>数据库迁移输出</summary>
+                    <pre class="bg-light border rounded p-2 mt-2 mb-0" style="max-height: 260px; overflow: auto;">{{ result.migrate_output }}</pre>
+                </details>
+                {% endif %}
+                {% if result.check_output %}
+                <details class="small mb-2">
+                    <summary>Django check 输出</summary>
+                    <pre class="bg-light border rounded p-2 mt-2 mb-0" style="max-height: 260px; overflow: auto;">{{ result.check_output }}</pre>
+                </details>
+                {% endif %}
+
+                <div class="small text-muted">
+                    旧版本程序与数据库已备份在备份目录中，确认新版本正常前请保留该目录。
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+{% endblock %}

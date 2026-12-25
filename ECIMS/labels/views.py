@@ -9,6 +9,7 @@
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,6 +17,7 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from accounts.roles import can_export_labels
 from components.models import Category, Component
 
 from .exports import build_component_workbook, export_filename, xlsx_response
@@ -34,6 +36,8 @@ PAGE_SIZE = 20
 @login_required
 def home(request):
     """标签导出主页：筛选元件并导出 Excel。"""
+    if not can_export_labels(request.user):
+        raise PermissionDenied("只有仓库管理员和运维管理员可以导出标签。")
     qs, filters = _filter_components(request)
     page_obj = Paginator(qs, PAGE_SIZE).get_page(request.GET.get("page"))
 
@@ -73,12 +77,16 @@ def _label_list_context(request):
 @login_required
 def label_list(request):
     """导出列表：session 中保存的元件清单。"""
+    if not can_export_labels(request.user):
+        raise PermissionDenied("只有仓库管理员和运维管理员可以导出标签。")
     return render(request, "labels/list.html", _label_list_context(request))
 
 
 @login_required
 @require_POST
 def label_list_add(request):
+    if not can_export_labels(request.user):
+        raise PermissionDenied("只有仓库管理员和运维管理员可以使用导出列表。")
     single = request.POST.get("add_component")
     if single:
         values = [single]
@@ -101,6 +109,8 @@ def label_list_add(request):
 @login_required
 @require_POST
 def label_list_remove(request):
+    if not can_export_labels(request.user):
+        raise PermissionDenied("只有仓库管理员和运维管理员可以使用导出列表。")
     if remove_from_list(request, request.POST.get("remove_component")):
         messages.success(request, "已从列表中移除。")
     return redirect("labels:list")
@@ -109,6 +119,8 @@ def label_list_remove(request):
 @login_required
 @require_POST
 def label_list_clear(request):
+    if not can_export_labels(request.user):
+        raise PermissionDenied("只有仓库管理员和运维管理员可以使用导出列表。")
     clear_list(request)
     messages.success(request, "导出列表已清空。")
     return redirect("labels:list")
@@ -141,6 +153,8 @@ def export_components(request):
     - 传 ``component`` 多选或 ``ids=1,2``：只导出所选元件；
     - 通过 ``?layout=dual`` 可导出双联表。
     """
+    if not can_export_labels(request.user):
+        raise PermissionDenied("只有仓库管理员和运维管理员可以导出标签。")
     selected_ids = _selected_component_ids(request)
     selected_mode = bool(selected_ids) or request.POST.get("export_selected") == "1"
 

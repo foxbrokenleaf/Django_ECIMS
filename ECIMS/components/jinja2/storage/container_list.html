@@ -26,9 +26,11 @@
         <a href="{{ url('components:storage_workspace') }}" class="btn btn-light border">
             <i class="bi bi-arrow-left me-1"></i> 返回存放管理
         </a>
+        {% if is_warehouse_admin(user) %}
         <a href="{{ url('components:storage_container_create') }}" class="btn btn-primary">
             <i class="bi bi-plus-lg me-1"></i> 新建容器
         </a>
+        {% endif %}
     </div>
 </div>
 
@@ -85,6 +87,7 @@
                            class="btn btn-sm btn-light border text-success" title="导出 Excel">
                             <i class="bi bi-file-earmark-excel"></i>
                         </a>
+                        {% if is_warehouse_admin(user) %}
                         <a href="{{ url('components:storage_container_edit', container.pk) }}"
                            class="btn btn-sm btn-light border" title="编辑">
                             <i class="bi bi-pencil"></i>
@@ -93,6 +96,7 @@
                            class="btn btn-sm btn-light border text-danger" title="删除">
                             <i class="bi bi-trash3"></i>
                         </a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% else %}
@@ -100,8 +104,10 @@
                     <td colspan="5" class="text-center text-muted py-5">
                         <i class="bi bi-inbox display-4 d-block mb-3 opacity-50"></i>
                         <p class="mb-2">还没有存放容器</p>
+                        {% if is_warehouse_admin(user) %}
                         <a href="{{ url('components:storage_container_create') }}"
                            class="btn btn-sm btn-primary">创建第一个容器</a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}

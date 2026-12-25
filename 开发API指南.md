@@ -142,6 +142,8 @@ GET /api/v1/
     "id": 1,
     "username": "admin",
     "email": "admin@example.com",
+    "role": "ops",
+    "role_display": "运维管理员",
     "is_staff": true,
     "is_superuser": true,
     "is_active": true,
@@ -294,32 +296,31 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 
 ### 3.5 权限
 
-角色说明：
+账户类型保存在 `accounts.UserProfile.role`，接口返回 `role` 与 `role_display`：
 
-- **普通用户**：已登录且 `is_staff=False`、`is_superuser=False`；
-- **审批人**：`is_staff=True` 或 `is_superuser=True`；
-- **超级用户**：`is_superuser=True`（Django 创建超级用户时默认同时
-  `is_staff=True`）。
+- **普通用户** `normal`：查询库存，提交并查看自己的申请；
+- **仓库管理员** `warehouse`：维护业务数据、审批申请、导出标签；
+- **运维管理员** `ops`：用户管理、系统更新、Django 后台；业务数据只读。
 
-| 能力 | 普通用户 | 审批人 | 超级用户 |
+| 能力 | 普通用户 | 仓库管理员 | 运维管理员 |
 | --- | --- | --- | --- |
 | 查询品类、元件、库存流水、BOM | ✅ | ✅ | ✅ |
-| 编辑/删除品类、编辑/删除元件、批量删除元件 | ✅ | ✅ | ✅ |
-| 登记出入库、盘点、退料 | ✅ | ✅ | ✅ |
-| 提交/取消自己的申请 | ✅ | ✅ | ✅ |
-| 查看申请列表 | 仅本人 | 全部 | 全部 |
-| 审批申请 | ❌ | ✅ | ✅ |
-| 新增/批量导入/批量新增品类 | ❌ | ❌ | ✅ |
-| 新增/批量导入元件 | ❌ | ❌ | ✅ |
-| 导出元件标签清单 | ✅ | ✅ | ✅ |
-| 导入 BOM、查看 BOM | ✅ | ✅ | ✅ |
-| 删除 BOM | 仅自己创建的 | 仅自己创建的 | 全部 |
+| 编辑/删除品类、编辑/删除元件、批量删除元件 | ❌ | ✅ | ❌ |
+| 登记出入库、盘点、退料 | ❌ | ✅ | ❌ |
+| 提交/取消自己的申请 | ✅ | ✅ | ❌（只读） |
+| 查看申请列表 | 仅本人 | 全部 | 全部（只读） |
+| 审批申请 | ❌ | ✅ | ❌ |
+| 新增/批量导入/批量新增品类 | ❌ | ✅ | ❌ |
+| 新增/批量导入元件、导入单价 | ❌ | ✅ | ❌ |
+| 导出元件标签清单 | ❌ | ✅ | ✅（只读） |
+| 导入 BOM、查看 BOM | 仅查看 | ✅ | 仅查看 |
+| 删除 BOM | ❌ | ✅ | ❌ |
 | AI 配置与对话 | 仅自己 | 仅自己 | 仅自己 |
-| 用户列表、创建用户、创建超级用户 | ❌ | ❌ | ✅ |
+| 用户列表、创建账号、创建运维管理员 | ❌ | ❌ | ✅ |
 
-> v1 中“编辑/删除品类”“编辑/删除元件”“批量删除元件”“登记库存变动”
-> 对任意登录用户开放，与网页端保持一致。如果移动端需要更细的角色划分，
-> 应在服务端视图中增加权限判断，而不要只在客户端隐藏按钮。
+> 业务写权限由服务端 `accounts.roles` 判断：仓库管理员才能修改业务数据，
+> 运维管理员在业务接口只读。不要只在客户端隐藏按钮。旧数据迁移规则：
+> 原超级用户 → 运维管理员，原 `is_staff` 用户 → 仓库管理员，其余 → 普通用户。
 
 ### 3.6 库存规则
 
@@ -344,36 +345,36 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 | POST | `/api/v1/auth/logout/` | 吊销当前 token | 登录 |
 | GET | `/api/v1/auth/me/` | 当前用户信息 | 登录 |
 | GET | `/api/v1/dashboard/` | 个人中心概览 | 登录 |
-| GET | `/api/v1/users/` | 用户列表（分页） | 超级用户 |
-| POST | `/api/v1/users/` | 创建普通用户 | 超级用户 |
-| POST | `/api/v1/users/superuser/` | 创建超级用户 | 超级用户 |
+| GET | `/api/v1/users/` | 用户列表（分页） | 运维管理员 |
+| POST | `/api/v1/users/` | 创建账号（可用 `account_type` 指定类型） | 运维管理员 |
+| POST | `/api/v1/users/superuser/` | 创建运维管理员 | 运维管理员 |
 
 ### 品类
 
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/categories/` | 启用品类列表，可按名称搜索 | 登录 |
-| POST | `/api/v1/categories/create/` | 新增品类 | 超级用户 |
-| POST | `/api/v1/categories/bulk-create/` | 批量新增子品类 | 超级用户 |
+| POST | `/api/v1/categories/create/` | 新增品类 | 仓库管理员 |
+| POST | `/api/v1/categories/bulk-create/` | 批量新增子品类 | 仓库管理员 |
 | GET | `/api/v1/categories/{id}/` | 品类详情（子品类 + 元件） | 登录 |
-| POST/PUT/PATCH | `/api/v1/categories/{id}/edit/` | 编辑品类 | 登录 |
-| POST/DELETE | `/api/v1/categories/{id}/delete/` | 删除品类（需先清空） | 登录 |
+| POST/PUT/PATCH | `/api/v1/categories/{id}/edit/` | 编辑品类 | 仓库管理员 |
+| POST/DELETE | `/api/v1/categories/{id}/delete/` | 删除品类（需先清空） | 仓库管理员 |
 
 ### 元件与库存
 
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/components/` | 元件列表/搜索 | 登录 |
-| POST | `/api/v1/components/create/` | 新增元件（可带初始入库） | 超级用户 |
-| POST | `/api/v1/components/import/` | 批量导入元件（xlsx/csv） | 超级用户 |
-| GET | `/api/v1/components/import/template/` | 下载元件导入模板 xlsx | 超级用户 |
-| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量删除元件 | 登录 |
+| POST | `/api/v1/components/create/` | 新增元件（可带初始入库） | 仓库管理员 |
+| POST | `/api/v1/components/import/` | 批量导入元件（xlsx/csv） | 仓库管理员 |
+| GET | `/api/v1/components/import/template/` | 下载元件导入模板 xlsx | 仓库管理员 |
+| POST/DELETE | `/api/v1/components/bulk-delete/` | 批量删除元件 | 仓库管理员 |
 | GET | `/api/v1/components/{id}/` | 元件详情 + 最近 20 条流水 | 登录 |
-| POST/PUT/PATCH | `/api/v1/components/{id}/edit/` | 编辑元件 | 登录 |
-| POST/DELETE | `/api/v1/components/{id}/delete/` | 删除元件 | 登录 |
+| POST/PUT/PATCH | `/api/v1/components/{id}/edit/` | 编辑元件 | 仓库管理员 |
+| POST/DELETE | `/api/v1/components/{id}/delete/` | 删除元件 | 仓库管理员 |
 | GET | `/api/v1/components/uid/{uid}/` | 按 UUID 查询（扫码） | 登录 |
 | GET | `/api/v1/components/{id}/stock-records/` | 该元件的库存流水分页 | 登录 |
-| POST | `/api/v1/components/{id}/stock/` | 登记出入库/盘点 | 登录 |
+| POST | `/api/v1/components/{id}/stock/` | 登记出入库/盘点 | 仓库管理员 |
 
 ### 申请单
 
@@ -381,29 +382,29 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/requisitions/{kind}/` | 申请列表（分页） | 登录 |
-| POST | `/api/v1/requisitions/{kind}/` | 提交申请 | 登录 |
-| GET | `/api/v1/requisitions/{kind}/{id}/` | 申请详情 | 本人或审批人 |
-| POST | `/api/v1/requisitions/{kind}/{id}/cancel/` | 取消待审批申请 | 申请人本人 |
-| POST | `/api/v1/requisitions/{kind}/{id}/review/` | 审批通过/驳回 | 审批人 |
+| GET | `/api/v1/requisitions/{kind}/` | 申请列表（分页） | 登录（运维管理员只读） |
+| POST | `/api/v1/requisitions/{kind}/` | 提交申请 | 普通用户 / 仓库管理员 |
+| GET | `/api/v1/requisitions/{kind}/{id}/` | 申请详情 | 本人、仓库管理员或运维管理员 |
+| POST | `/api/v1/requisitions/{kind}/{id}/cancel/` | 取消待审批申请 | 申请人本人（运维管理员只读） |
+| POST | `/api/v1/requisitions/{kind}/{id}/review/` | 审批通过/驳回 | 仓库管理员 |
 
 ### 标签导出
 
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/labels/export/components/` | 导出元件标签清单 xlsx | 登录 |
+| GET | `/api/v1/labels/export/components/` | 导出元件标签清单 xlsx | 仓库管理员 / 运维管理员 |
 
 ### BOM 与 AI
 
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/boms/` | BOM 列表（分页） | 登录 |
-| POST | `/api/v1/boms/import/` | 导入 BOM（xlsx/csv） | 登录 |
-| POST | `/api/v1/boms/import/xml/preview/` | 解析 XML 并返回建议映射 | 登录 |
-| POST | `/api/v1/boms/import/xml/` | 按自定义映射导入 XML BOM | 登录 |
-| GET | `/api/v1/boms/import/template/` | 下载 BOM 导入模板 xlsx | 登录 |
+| POST | `/api/v1/boms/import/` | 导入 BOM（xlsx/csv） | 仓库管理员 |
+| POST | `/api/v1/boms/import/xml/preview/` | 解析 XML 并返回建议映射 | 仓库管理员 |
+| POST | `/api/v1/boms/import/xml/` | 按自定义映射导入 XML BOM | 仓库管理员 |
+| GET | `/api/v1/boms/import/template/` | 下载 BOM 导入模板 xlsx | 仓库管理员 |
 | GET | `/api/v1/boms/{id}/` | BOM 详情与缺口分析 | 登录 |
-| POST/DELETE | `/api/v1/boms/{id}/delete/` | 删除 BOM | 创建人或超级用户 |
+| POST/DELETE | `/api/v1/boms/{id}/delete/` | 删除 BOM | 仓库管理员 |
 | POST | `/api/v1/ai/chat/` | AI 库存分析对话 | 登录 |
 | GET/POST/PUT/PATCH | `/api/v1/ai/config/` | 查看/修改自己的 AI 配置 | 登录 |
 
@@ -420,6 +421,8 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
   "id": 1,
   "username": "admin",
   "email": "admin@example.com",
+  "role": "ops",
+  "role_display": "运维管理员",
   "is_staff": true,
   "is_superuser": true,
   "is_active": true,
@@ -444,6 +447,8 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
       "id": 1,
       "username": "admin",
       "email": "admin@example.com",
+      "role": "ops",
+      "role_display": "运维管理员",
       "is_staff": true,
       "is_superuser": true,
       "is_active": true,
@@ -455,12 +460,12 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 ```
 
 - `user_count`：系统用户总数；
-- `managed_users`：仅超级用户返回最近注册的 10 个用户；普通用户和审批人
+- `managed_users`：仅运维管理员返回最近注册的 10 个用户；普通用户和仓库管理员
   返回空数组 `[]`。
 
 ### 5.3 用户列表
 
-`GET /api/v1/users/?page=1&page_size=20`（超级用户）
+`GET /api/v1/users/?page=1&page_size=20`（运维管理员）
 
 ```json
 {
@@ -473,6 +478,8 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
       "id": 1,
       "username": "admin",
       "email": "admin@example.com",
+      "role": "ops",
+      "role_display": "运维管理员",
       "is_staff": true,
       "is_superuser": true,
       "is_active": true,
@@ -483,13 +490,13 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 }
 ```
 
-按注册时间倒序排列。非超级用户返回 `403 forbidden`。
+按注册时间倒序排列。非运维管理员返回 `403 forbidden`。
 
-### 5.4 创建普通用户 / 超级用户
+### 5.4 创建账号
 
-`POST /api/v1/users/`（超级用户，创建普通用户）
+`POST /api/v1/users/`（运维管理员，可按 `account_type` 创建任意账户类型）
 
-`POST /api/v1/users/superuser/`（超级用户，创建超级用户）
+`POST /api/v1/users/superuser/`（运维管理员，固定创建运维管理员）
 
 请求体：
 
@@ -497,6 +504,7 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 {
   "username": "mobile-user",
   "email": "mobile-user@example.com",
+  "account_type": "warehouse",
   "password1": "Str0ngPass!3081",
   "password2": "Str0ngPass!3081"
 }
@@ -508,18 +516,15 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 | --- | --- | --- |
 | `username` | 是 | 最长 150 字符，不能与已有用户名重复（不区分大小写） |
 | `email` | 否 | 合法邮箱格式 |
+| `account_type` | 否 | `normal` / `warehouse` / `ops`，默认 `normal`；也兼容 `role` 字段 |
 | `password` / `password1` | 是 | 密码，使用 Django 密码强度校验器 |
 | `password2` / `password_confirm` | 否 | 确认密码；不传时默认等于密码 |
 
 - `password` 是 `password1` 的别名，`password_confirm` 是 `password2` 的别名；
-- 成功返回 `201` + 用户对象；
+- 成功返回 `201` + 用户对象（含 `role`、`role_display`）；
 - 密码不一致、用户名重复、密码强度不足等返回 `400 validation_error`，
   `errors` 中对应 `username`、`password1`、`password2` 等字段；
-- 非超级用户返回 `403 forbidden`。
-
-> 网页端的“创建用户”页面允许公开注册；API 为避免公网注册风险，要求必须由
-> 超级用户调用。需要开放注册时，应在 `api/views.py` 的 `user_list` /
-> `superuser_create` 中调整权限判断，并配合限流和审核。
+- 非运维管理员返回 `403 forbidden`。
 
 ---
 
@@ -612,7 +617,7 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 
 ### 6.4 新增品类
 
-`POST /api/v1/categories/create/`（超级用户）
+`POST /api/v1/categories/create/`（仓库管理员）
 
 ```json
 {
@@ -635,11 +640,11 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 - `400 validation_error`：名称为空；
 - `400 invalid_parent`：上级品类不存在；
 - `400 duplicate_category`：同一上级下名称已存在（不同上级可同名）；
-- `403 forbidden`：非超级用户。
+- `403 forbidden`：非仓库管理员（运维管理员业务页面只读）。
 
 ### 6.5 批量新增子品类
 
-`POST /api/v1/categories/bulk-create/`（超级用户）
+`POST /api/v1/categories/bulk-create/`（仓库管理员）
 
 ```json
 {
@@ -674,7 +679,7 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 
 ### 6.6 编辑品类
 
-`POST/PUT/PATCH /api/v1/categories/{id}/edit/`（登录）
+`POST/PUT/PATCH /api/v1/categories/{id}/edit/`（仓库管理员）
 
 支持部分字段，未提交的字段保持原值：
 
@@ -692,11 +697,11 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 - 同一上级下重名返回 `400 duplicate_category`；
 - 成功返回 `200` + 品类对象。
 
-> 该接口对任意登录用户开放，不要求超级用户；与网页端保持一致。
+> 仅仓库管理员可调用；普通用户和运维管理员返回 `403 forbidden`。
 
 ### 6.7 删除品类
 
-`POST/DELETE /api/v1/categories/{id}/delete/`（登录）
+`POST/DELETE /api/v1/categories/{id}/delete/`（仓库管理员）
 
 - **硬删除**，不会保留软删除记录；
 - 品类下还有子品类或元件时返回 `409 category_not_empty`，需要先删除/移动；
@@ -709,8 +714,7 @@ HTTP 状态为 `401`，响应头带 `WWW-Authenticate: Bearer`。
 }
 ```
 
-> 该接口同样对任意登录用户开放；生产环境如果要求只有管理员可删除品类，
-> 应在服务端增加 `is_superuser` 判断。
+> 该接口仅仓库管理员可调用；运维管理员为只读角色，不能删除品类。
 
 ---
 
@@ -840,7 +844,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ### 7.4 新增元件
 
-`POST /api/v1/components/create/`（超级用户）
+`POST /api/v1/components/create/`（仓库管理员）
 
 支持 JSON 和 `multipart/form-data`；附件上传必须使用 multipart。
 
@@ -904,11 +908,11 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 - 成功返回 `201` + 完整元件对象（含 `stock_records`）；
 - 校验失败返回 `400 validation_error`，如重复的型号+制造商、
   非法 UUID、非法 JSON 等；
-- 非超级用户返回 `403 forbidden`。
+- 非仓库管理员返回 `403 forbidden`（运维管理员业务页面只读）。
 
 ### 7.5 编辑元件
 
-`POST/PUT/PATCH /api/v1/components/{id}/edit/`（登录）
+`POST/PUT/PATCH /api/v1/components/{id}/edit/`（仓库管理员）
 
 支持部分字段，未提交的字段保持原值。即使使用 `PUT` 也按部分更新处理。
 
@@ -931,7 +935,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ### 7.6 删除元件
 
-`POST/DELETE /api/v1/components/{id}/delete/`（登录）
+`POST/DELETE /api/v1/components/{id}/delete/`（仓库管理员）
 
 - **硬删除**，直接从数据库移除；
 - 元件的库存流水会级联删除；历史标签打印记录（如有）保留快照，`component` 置空；
@@ -949,7 +953,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ### 7.7 批量删除元件
 
-`POST/DELETE /api/v1/components/bulk-delete/`（登录）
+`POST/DELETE /api/v1/components/bulk-delete/`（仓库管理员）
 
 ```json
 {
@@ -1011,7 +1015,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ### 7.9 登记库存变动
 
-`POST /api/v1/components/{id}/stock/`（登录）
+`POST /api/v1/components/{id}/stock/`（仓库管理员）
 
 ```json
 {
@@ -1080,7 +1084,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ### 7.10 批量导入元件
 
-`POST /api/v1/components/import/`（超级用户）
+`POST /api/v1/components/import/`（仓库管理员）
 
 `multipart/form-data`，文件字段名 `file`，支持 `.xlsx` 和 `.csv`。
 
@@ -1126,9 +1130,9 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 - 最多返回 200 条错误，`errors_truncated=true` 表示有更多错误未展示；
 - 未上传文件返回 `400 missing_file`；
 - 文件格式、表头或行数不合法返回 `400 invalid_file`；
-- 非超级用户返回 `403 forbidden`。
+- 非仓库管理员返回 `403 forbidden`。
 
-模板下载：`GET /api/v1/components/import/template/`（超级用户），
+模板下载：`GET /api/v1/components/import/template/`（仓库管理员），
 返回 xlsx 二进制，文件名通过 `Content-Disposition` 提供。
 
 ---
@@ -1202,7 +1206,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 `GET /api/v1/requisitions/{kind}/?status=pending&page=1&page_size=20`（登录）
 
-- 普通用户只返回自己的申请；`is_staff` / 超级用户返回全部；
+- 普通用户只返回自己的申请；仓库管理员和运维管理员返回全部（运维管理员只读）；
 - `status` 传合法状态值时过滤，非法值会被忽略；
 - 分页响应额外带 `kind`、`title`、`statuses`：
 
@@ -1294,14 +1298,15 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ### 8.4 申请详情与取消
 
-`GET /api/v1/requisitions/{kind}/{id}/`（本人或审批人）
+`GET /api/v1/requisitions/{kind}/{id}/`（本人、仓库管理员或运维管理员）
 
 - 不存在返回 `404 not_found`；
-- 非本人且不是审批人返回 `403 forbidden`。
+- 非本人且不是仓库管理员/运维管理员返回 `403 forbidden`。
 
 `POST /api/v1/requisitions/{kind}/{id}/cancel/`（申请人本人）
 
 - 仅申请人可以取消，其他人返回 `403 forbidden`；
+- 运维管理员只读，不能取消申请；
 - 仅 `pending` 状态可以取消，其他状态返回 `400 invalid_status`；
 - 成功返回：
 
@@ -1316,7 +1321,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ### 8.5 审批申请
 
-`POST /api/v1/requisitions/{kind}/{id}/review/`（审批人：`is_staff` 或超级用户）
+`POST /api/v1/requisitions/{kind}/{id}/review/`（仓库管理员）
 
 ```json
 {
@@ -1331,9 +1336,9 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 | `review_note` | 否 | 审批备注 |
 
 - 只有 `pending` 状态可以审批，重复审批返回 `400 invalid_status`；
-- 非审批人返回 `403 forbidden`；
+- 非仓库管理员返回 `403 forbidden`（普通用户、运维管理员均不可审批）；
 - `action` 非法返回 `400 invalid_action`；
-- 审批通过会同步变更库存并写入 `StockRecord`，`operator` 为审批人：
+- 审批通过会同步变更库存并写入 `StockRecord`，`operator` 为审批操作人（仓库管理员）：
   - 入库：`IN`，库存增加 `quantity`；
   - 使用：`OUT`，库存减少 `quantity`（流水 `quantity` 为负）；
   - 报损：`ADJUST`，库存减少 `quantity`（流水 `quantity` 为负）；
@@ -1395,7 +1400,7 @@ GET /api/v1/components/?q=电阻 0603&category=2&low_stock=1&page=1&page_size=20
 
 ## 10. BOM
 
-所有登录用户都可以导入、列表和查看 BOM；删除 BOM 仅限创建人本人或超级用户。
+所有账户类型都可以列表和查看 BOM；导入和删除 BOM 仅限仓库管理员，运维管理员只读。
 
 ### 10.1 BOM 列表
 
@@ -1656,10 +1661,10 @@ XML 解析失败或未找到行节点、没有有效行 `400 invalid_file`。
 
 ### 10.5 删除 BOM
 
-`POST/DELETE /api/v1/boms/{id}/delete/`（登录；创建人或超级用户）
+`POST/DELETE /api/v1/boms/{id}/delete/`（仓库管理员）
 
 - 不存在返回 `404 not_found`；
-- 既不是创建人也不是超级用户返回 `403 forbidden`（`is_staff` 但不是创建人也不行）；
+- 非仓库管理员返回 `403 forbidden`；运维管理员只读；
 - 删除成功返回：
 
 ```json
@@ -1846,7 +1851,7 @@ BOM 明细随删除级联移除，但元件本身不受影响。
 | 400 | `no_message` | AI 对话未提供 `message` |
 | 401 | `invalid_credentials` | 登录用户名/密码错误，或账号已停用 |
 | 401 | `unauthorized` | 缺少 token、token 无效/过期、用户被停用 |
-| 403 | `forbidden` | 权限不足（非超级用户、非审批人、非本人等） |
+| 403 | `forbidden` | 权限不足（非运维管理员、非仓库管理员、非本人等） |
 | 404 | `not_found` | 品类、元件、申请单、BOM 或接口资源不存在 |
 | 405 | `method_not_allowed` | 请求方法不支持，响应头 `Allow` 列出允许的方法 |
 | 409 | `category_not_empty` | 品类下还有子品类或元件，无法删除 |
@@ -1876,8 +1881,8 @@ BOM 明细随删除级联移除，但元件本身不受影响。
 - token 存放在系统安全存储（Android Keystore / iOS Keychain），不要写入日志或
   提交到代码仓库；
 - 收到 `401` 时清除本地 token 并重新登录；
-- 不要把超级用户账号硬编码进 App；移动端日常使用建议单独创建普通账号，
-  需要导入数据或创建用户时再单独登录超级用户；
+- 不要把运维管理员账号硬编码进 App；移动端日常使用建议使用普通用户或仓库管理员账号，
+  需要管理用户时再单独登录运维管理员；
 - 生产环境保持 `DEBUG=False`，配置 `ALLOWED_HOSTS` 与防火墙；
 - 登录接口目前没有内置限流，公网部署应在反向代理或网关层加登录限流；
 - 出入库、申请审批、元件编辑等接口权限较宽，若只希望仓管/管理员操作，
@@ -1993,7 +1998,7 @@ path("components/low-stock/", component_views.low_stock_list, name="low_stock_li
 - 复用现有表单与业务服务：`ComponentForm`、`StockAdjustForm`、
   `register_stock_movement()`、`review_apply()`、`import_components()`、
   `filter_components()` 等，不要绕过库存规则或重复实现校验；
-- 权限校验使用 `forbidden_response()`、`is_approver()` 或 `request.user.is_superuser`；
+- 权限校验使用 `forbidden_response()`、`accounts.roles.is_warehouse_admin()`、`is_ops_admin()` / `is_approver()`；
 - 参数错误使用 `validation_error_response(form)`；
 - 写操作保持数据库事务，错误响应带清晰 `detail` 与 `code`；
 - 上传接口统一用 `request.FILES.get("file")` 并检查空文件；
@@ -2071,7 +2076,7 @@ Invoke-RestMethod -Uri "$BASE/api/v1/components/?q=RC0603" -Headers $headers
 # 扫码查询
 Invoke-RestMethod -Uri "$BASE/api/v1/components/uid/$uid/" -Headers $headers
 
-# 创建元件（超级用户）
+# 创建元件（仓库管理员）
 $component = @{
     name = "贴片电阻 4.7kΩ"; model_number = "RC0603-4K7"; category = 2
     mount_type = "SMD"; safety_stock = 20; unit = "个"

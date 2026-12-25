@@ -8,9 +8,9 @@ app_name = "accounts"
 
 urlpatterns = [
     path("setup/", views.first_run_setup, name="setup"),
+    path("update/", views.system_update, name="system_update"),
     path("login/", views.login_view, name="login"),
     path("logout/", views.logout_view, name="logout"),
     path("dashboard/", views.dashboard, name="dashboard"),
     path("users/create/", views.user_create, name="user_create"),
-    path("users/create-superuser/", views.superuser_create, name="superuser_create"),
 ]

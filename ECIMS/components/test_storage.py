@@ -7,17 +7,23 @@ from django.test import TestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
+from accounts.roles import Role, set_role
+
 from .models import Category, Component, StorageContainer
 
 User = get_user_model()
 
 
+def create_warehouse_user(username):
+    user = User.objects.create_user(username=username, password="test-pass-123")
+    set_role(user, Role.WAREHOUSE)
+    return user
+
+
 class StorageContainerTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.user = User.objects.create_user(
-            username="storage-user", password="test-pass-123",
-        )
+        cls.user = create_warehouse_user("storage-user")
         cls.category = Category.objects.create(name="电阻")
         cls.component = Component.objects.create(
             name="贴片电阻", model_number="ST-R-1", category=cls.category,

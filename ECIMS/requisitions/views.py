@@ -5,6 +5,12 @@ from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from accounts.roles import (
+    can_view_all_applications,
+    is_approver as role_is_approver,
+    is_ops_admin,
+)
+
 from .models import ApplyStatus
 from .services import (
     APPLY_FORMS,
@@ -28,7 +34,7 @@ TEMPLATE_MAP = {
 
 
 def _is_approver(user):
-    return user.is_authenticated and (user.is_staff or user.is_superuser)
+    return role_is_approver(user)
 
 
 def _display_no(apply_obj):
@@ -41,6 +47,8 @@ def _apply_common(request, kind):
     model = MODEL_MAP[kind]
 
     if request.method == "POST":
+        if is_ops_admin(request.user):
+            raise PermissionDenied("运维管理员只读，不能新建申请。")
         form = FORM_MAP[kind](request.POST)
         if form.is_valid():
             apply_obj = save_new_apply(form, kind, request.user)
@@ -56,7 +64,7 @@ def _apply_common(request, kind):
     qs = model.objects.select_related("applicant", "component", "reviewer")
     if kind == "damage":
         qs = qs.select_related("related_outbound")
-    if not _is_approver(request.user):
+    if not can_view_all_applications(request.user):
         qs = qs.filter(applicant=request.user)
 
     status = request.GET.get("status")
@@ -97,6 +105,8 @@ def damage(request):
 @require_POST
 def cancel_apply(request, kind, pk):
     """申请人取消自己待审批的申请。"""
+    if is_ops_admin(request.user):
+        raise PermissionDenied("运维管理员只读，不能取消申请。")
     model = MODEL_MAP.get(kind)
     if model is None:
         messages.error(request, "未知申请类型")

@@ -6,10 +6,14 @@ def _datetime(value):
 
 
 def user_payload(user):
+    from accounts.roles import get_role, role_display
+
     return {
         "id": user.pk,
         "username": user.username,
         "email": user.email,
+        "role": get_role(user),
+        "role_display": role_display(user),
         "is_staff": user.is_staff,
         "is_superuser": user.is_superuser,
         "is_active": user.is_active,

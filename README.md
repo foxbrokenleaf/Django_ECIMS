@@ -12,8 +12,26 @@ ECIMS（Electronic Component Inventory Management System）是一个面向电子
 - **标签导出**：筛选库存元件并导出元件标签清单 Excel（单联/双联），支持导出列表；标签打印、模板维护、打印历史和打印接口已移除。
 - **BOM 管理**：导入 `.xlsx` / `.csv` / `.xml` BOM，自动匹配库内元件，计算缺口与安全库存补货建议。
 - **AI 库存助手**：OpenAI 兼容接口，支持多轮库存分析对话，以及 AI 辅助添加元件（确认后入库）；回答按段落展示并进行表格化渲染；每个账户独立配置自己的 API Key。
-- **用户与权限**：登录、个人中心；普通用户、审批人（staff）、超级用户分权；创建用户/创建超级用户仅超级用户可操作。
+- **账户类型与权限**：普通用户、仓库管理员、运维管理员三类账户；业务维护与审批由仓库管理员负责，用户管理与系统更新由运维管理员负责。
 - **移动端 API**：`/api/v1/` 提供 Bearer Token 认证的 JSON API，覆盖查询、维护、申请、审批、标签与 BOM、AI 等能力。
+- **在线更新（更新固件）**：运维管理员可在网页上传 clean 部署包更新程序文件，自动备份代码与数据库，保留 `db.sqlite3`、`media/`、证书和虚拟环境，并支持自动重启服务。
+
+## 账户类型
+
+系统用 `accounts.UserProfile.role` 区分三类账户（升级时自动迁移旧数据：原超级用户 → 运维管理员，原 `is_staff` 用户 → 仓库管理员，其余 → 普通用户）：
+
+| 能力 | 普通用户 | 仓库管理员 | 运维管理员 |
+| --- | --- | --- | --- |
+| 查询库存、品类、元件、库存流水、存放、BOM | ✅ | ✅ | ✅ |
+| 提交 / 取消自己的申请 | ✅ | ✅ | ❌（只读） |
+| 查看全部申请 | ❌ | ✅ | ✅（只读） |
+| 审批申请 | ❌ | ✅ | ❌ |
+| 维护品类 / 元件 / 库存 / 存放 / BOM、导入、AI 添加元件 | ❌ | ✅ | ❌ |
+| 导出标签清单 | ❌ | ✅ | ✅（只读） |
+| AI 对话与个人 AI 配置 | ✅ | ✅ | ✅ |
+| 创建账号、更新固件、Django 后台 | ❌ | ❌ | ✅ |
+
+运维管理员保留 Django 超级用户标记以访问 `/admin/`，但业务页面按 `UserProfile.role` 判定为只读，避免用 `is_superuser` 误授业务写权限。
 
 ## 技术栈
 
@@ -187,6 +205,12 @@ python3.11 -m venv .venv
 ECIMS_SECRET_KEY="随机长字符串" ./start.sh
 ```
 
+重新生成部署包（在项目根目录执行）：
+
+```powershell
+.\django\Scripts\python.exe make_package.py
+```
+
 ## 配置说明
 
 主要配置位于 `ECIMS/ECIMS/settings.py`：
@@ -210,6 +234,8 @@ ECIMS_SECRET_KEY="随机长字符串" ./start.sh
 | `ECIMS_HTTPS` | 手动为其他启动方式（如反向代理终止 TLS）开启 HTTPS 安全配置 |
 | `ECIMS_HSTS_SECONDS` | HSTS 有效期（秒），默认 `0` 表示不发送；启用前请确认证书受信任 |
 | `ECIMS_CSRF_TRUSTED_ORIGINS` | 逗号分隔的额外可信来源，如 `https://ecims.example.com` |
+| `ECIMS_UPDATE_RESTART_SERVICE` | 更新页面提示的手动重启服务名，如 `django-app-ECIMS.service` |
+| `ECIMS_UPDATE_AUTO_RESTART` | 设为 `0` / `false` 时禁用更新后的自动重启（默认开启，仅 Linux + `serve.py` 生效） |
 
 AI 库存助手的接口地址、API Key、模型等由每个用户在 `/assistant/settings/` 页面独立配置，保存在数据库中。
 
@@ -217,14 +243,15 @@ AI 库存助手的接口地址、API Key、模型等由每个用户在 `/assista
 
 ## 使用说明
 
-- 访问 `/components/` 管理品类与元件；超级用户可批量导入元件/价格、创建用户。
-- 首次部署且数据库中没有用户时，访问任意页面会自动跳转到 `/accounts/setup/` 创建管理员。
+- 访问 `/components/` 查询品类与元件；仓库管理员可维护数据、批量导入元件/价格。
+- 首次部署且数据库中没有用户时，访问任意页面会自动跳转到 `/accounts/setup/` 创建第一个运维管理员。
 - 访问 `/components/stock-records/`（侧边栏「库存流水」）查看每笔库存数量变动的操作人与明细。
-- 访问 `/requisitions/` 提交、审批入库/使用/报损申请。
-- 访问 `/labels/`（侧边栏「标签导出」）筛选元件并导出标签清单 Excel；支持导出列表和双联表格。
-- 访问 `/boms/` 导入 BOM 并查看缺口分析。
-- 访问 `/assistant/` 与 AI 对话，在 `/assistant/settings/` 配置 AI 接口，在 `/assistant/add-component/` 使用 AI 辅助添加元件。
-- 管理后台：`/admin/`。
+- 访问 `/requisitions/`：普通用户提交并查看自己的申请，仓库管理员审批，运维管理员只读查看全部。
+- 访问 `/labels/`（侧边栏「标签导出」）筛选元件并导出标签清单 Excel；仅仓库管理员和运维管理员可用。
+- 访问 `/boms/` 查看缺口分析；仓库管理员可导入和删除 BOM。
+- 访问 `/assistant/` 与 AI 对话，在 `/assistant/settings/` 配置个人 AI 接口；仓库管理员可使用 AI 添加元件。
+- 运维管理员在侧边栏「更新固件」或 `/accounts/update/` 上传 clean 部署包进行在线更新；更新前会自动备份到 `ECIMS/update_backups/<时间>/`，不会覆盖数据库和 `media/`。
+- 管理后台：`/admin/`（仅运维管理员）。
 
 ## 测试
 

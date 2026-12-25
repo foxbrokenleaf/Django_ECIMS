@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
+from accounts.roles import Role, set_role
 from components.models import Category, Component
 
 from .models import AIUserConfig
@@ -216,9 +217,10 @@ class AssistantViewTests(TestCase):
         cls.user = get_user_model().objects.create_user(
             username="ai-user", password="test-pass-123",
         )
-        cls.superuser = get_user_model().objects.create_superuser(
+        cls.superuser = get_user_model().objects.create_user(
             username="ai-root", email="ai@example.com", password="test-pass-123",
         )
+        set_role(cls.superuser, Role.WAREHOUSE)
         cls.category = Category.objects.create(name="电阻")
         Component.objects.create(
             name="贴片电阻", model_number="AI-R-1", category=cls.category,

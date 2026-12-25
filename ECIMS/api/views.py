@@ -5,6 +5,7 @@ from django.core.paginator import Paginator
 from django.views.decorators.csrf import csrf_exempt
 
 from accounts.forms import UserCreateForm
+from accounts.roles import Role, create_user_with_role, is_ops_admin
 
 from .auth import api_auth_required
 from .models import ApiToken
@@ -133,12 +134,12 @@ def me(request):
 @api_methods(["GET", "POST"])
 @api_auth_required
 def user_list(request):
-    """用户列表（超级用户）；POST 创建普通用户。"""
-    if not request.user.is_superuser:
-        return forbidden_response("只有超级用户可以查看或创建用户。")
+    """用户列表（运维管理员）；POST 创建账号。"""
+    if not is_ops_admin(request.user):
+        return forbidden_response("只有运维管理员可以查看或创建用户。")
 
     if request.method == "POST":
-        return _create_user(request, superuser=False)
+        return _create_user(request)
 
     qs = User.objects.order_by("-date_joined")
     paginator = Paginator(qs, requested_page_size(request))
@@ -152,13 +153,13 @@ def user_list(request):
 @api_methods(["POST"])
 @api_auth_required
 def superuser_create(request):
-    """创建超级用户（仅超级用户）。"""
-    if not request.user.is_superuser:
-        return forbidden_response("只有超级用户可以创建超级用户。")
-    return _create_user(request, superuser=True)
+    """创建运维管理员（仅运维管理员）。"""
+    if not is_ops_admin(request.user):
+        return forbidden_response("只有运维管理员可以创建运维管理员。")
+    return _create_user(request, role=Role.OPS)
 
 
-def _create_user(request, superuser):
+def _create_user(request, role=None):
     data = parse_body(request)
     if data is None:
         return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
@@ -167,6 +168,7 @@ def _create_user(request, superuser):
     form = UserCreateForm({
         "username": data.get("username", ""),
         "email": data.get("email", ""),
+        "account_type": role or data.get("account_type") or data.get("role") or Role.NORMAL,
         "password1": password,
         "password2": data.get("password2") or data.get("password_confirm") or password,
     })
@@ -174,11 +176,11 @@ def _create_user(request, superuser):
         return validation_error_response(form)
 
     cleaned = form.cleaned_data
-    create = User.objects.create_superuser if superuser else User.objects.create_user
-    user = create(
+    user = create_user_with_role(
         username=cleaned["username"],
         email=cleaned["email"],
         password=cleaned["password1"],
+        role=cleaned["account_type"],
     )
     return json_response(user_payload(user), status=201)
 
@@ -187,9 +189,9 @@ def _create_user(request, superuser):
 @api_methods(["GET"])
 @api_auth_required
 def dashboard(request):
-    """个人中心概览：用户数；超级用户额外返回最近用户（与网页一致）。"""
+    """个人中心概览：用户数；运维管理员额外返回最近用户（与网页一致）。"""
     managed_users = []
-    if request.user.is_superuser:
+    if is_ops_admin(request.user):
         managed_users = [
             user_payload(user)
             for user in User.objects.order_by("-date_joined")[:10]

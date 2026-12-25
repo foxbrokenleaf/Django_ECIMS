@@ -11,13 +11,13 @@
         </h1>
         <p class="text-muted small mb-0">当前登录用户：{{ user.username }}</p>
     </div>
-    {% if user.is_superuser %}
+    {% if is_ops_admin(user) %}
     <div class="d-flex gap-2">
-        <a href="{{ url('accounts:user_create') }}" class="btn btn-light border">
-            <i class="bi bi-person-plus me-1"></i> 创建普通用户
+        <a href="{{ url('accounts:user_create') }}" class="btn btn-primary shadow-sm">
+            <i class="bi bi-person-plus me-1"></i> 创建账号
         </a>
-        <a href="{{ url('accounts:superuser_create') }}" class="btn btn-primary shadow-sm">
-            <i class="bi bi-shield-plus me-1"></i> 创建超级用户
+        <a href="{{ url('accounts:system_update') }}" class="btn btn-light border">
+            <i class="bi bi-cloud-arrow-up me-1"></i> 更新固件
         </a>
     </div>
     {% endif %}
@@ -45,16 +45,8 @@
                             <td>{{ user.get_full_name()|default("—", true) }}</td>
                         </tr>
                         <tr>
-                            <th class="text-muted fw-normal small ps-4">账号权限</th>
-                            <td>
-                                {% if user.is_superuser %}
-                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">超级用户</span>
-                                {% elif user.is_staff %}
-                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">后台员工</span>
-                                {% else %}
-                                    <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">普通用户</span>
-                                {% endif %}
-                            </td>
+                            <th class="text-muted fw-normal small ps-4">账户类型</th>
+                            <td>{{ role_badge(user) }}</td>
                         </tr>
                         <tr>
                             <th class="text-muted fw-normal small ps-4">最近登录</th>
@@ -88,9 +80,11 @@
                 <a href="{{ url('components:category_list') }}" class="btn btn-light border text-start">
                     <i class="bi bi-diagram-3 me-2 text-primary"></i>品类管理
                 </a>
+                {% if is_ops_admin(user) %}
                 <a href="/admin/" class="btn btn-light border text-start">
                     <i class="bi bi-gear me-2 text-primary"></i>后台管理
                 </a>
+                {% endif %}
 
                 <hr class="my-2">
 
@@ -105,7 +99,7 @@
     </div>
 </div>
 
-{% if user.is_superuser %}
+{% if is_ops_admin(user) %}
 <div class="card border-0 shadow-sm mt-3">
     <div class="card-header bg-white py-3 fw-semibold d-flex justify-content-between align-items-center">
         <span><i class="bi bi-people text-primary me-2"></i>最近注册的用户</span>
@@ -117,7 +111,7 @@
                 <tr class="table-light">
                     <th class="ps-4">用户名</th>
                     <th>邮箱</th>
-                    <th style="width: 110px;">权限</th>
+                    <th style="width: 140px;">账户类型</th>
                     <th style="width: 170px;">注册时间</th>
                 </tr>
             </thead>
@@ -126,15 +120,7 @@
                 <tr>
                     <td class="ps-4 fw-medium">{{ u.username }}</td>
                     <td class="small">{{ u.email|default("—", true) }}</td>
-                    <td>
-                        {% if u.is_superuser %}
-                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle">超级用户</span>
-                        {% elif u.is_staff %}
-                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">后台员工</span>
-                        {% else %}
-                            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">普通用户</span>
-                        {% endif %}
-                    </td>
+                    <td>{{ role_badge(u) }}</td>
                     <td class="small text-muted">{{ u.date_joined|date("Y-m-d H:i") }}</td>
                 </tr>
                 {% else %}

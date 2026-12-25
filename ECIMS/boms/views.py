@@ -10,6 +10,8 @@ from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from accounts.roles import is_warehouse_admin
+
 from .importers import (
     MAX_BOM_ROWS,
     BomImportError,
@@ -53,6 +55,8 @@ def bom_list(request):
 
 @login_required
 def bom_import(request):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以导入 BOM。")
     result = None
     bom = None
 
@@ -117,6 +121,8 @@ def bom_import(request):
 @require_POST
 def bom_import_xml(request):
     """按用户配置的 XML 映射完成导入。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以导入 BOM。")
     pending = request.session.get(XML_SESSION_KEY)
     if not pending:
         messages.error(request, "XML 导入会话已过期，请重新上传。")
@@ -175,6 +181,8 @@ def bom_import_xml(request):
 
 @login_required
 def bom_import_template(request):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以下载 BOM 导入模板。")
     return xlsx_response(build_bom_template())
 
 
@@ -193,9 +201,9 @@ def bom_detail(request, pk):
 @login_required
 @require_POST
 def bom_delete(request, pk):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以删除 BOM。")
     bom = get_object_or_404(Bom, pk=pk)
-    if not (request.user.is_superuser or bom.created_by_id == request.user.pk):
-        raise PermissionDenied("只能删除自己创建的 BOM。")
     name = bom.name
     bom.delete()
     messages.success(request, f"BOM「{name}」已删除。")

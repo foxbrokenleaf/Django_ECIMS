@@ -8,10 +8,19 @@ from django.test import TestCase
 from django.urls import reverse
 from openpyxl import Workbook
 
+from accounts.roles import Role, set_role
 from components.models import Category, Component
 
 from .importers import BOM_HEADERS
 from .models import Bom
+
+
+def create_warehouse_user(username):
+    user = get_user_model().objects.create_user(
+        username=username, password="test-pass-123",
+    )
+    set_role(user, Role.WAREHOUSE)
+    return user
 
 
 def build_xml_file(content, filename="lcsc-bom.xml"):
@@ -40,9 +49,7 @@ def build_bom_file(rows, filename="bom.xlsx"):
 class BomViewTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.user = get_user_model().objects.create_user(
-            username="bom-user", password="test-pass-123",
-        )
+        cls.user = create_warehouse_user("bom-user")
         cls.other = get_user_model().objects.create_user(
             username="bom-other", password="test-pass-123",
         )

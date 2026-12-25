@@ -9,6 +9,7 @@ from django.db.models import F
 from django.db.models.deletion import ProtectedError
 from django.views.decorators.csrf import csrf_exempt
 
+from accounts.roles import is_warehouse_admin
 from components.forms import ComponentForm, StockAdjustForm
 from components.importers import (
     ImportFileError,
@@ -196,9 +197,9 @@ def category_detail(request, pk):
 @api_methods(["POST"])
 @api_auth_required
 def category_create(request):
-    """新增品类（超级用户，与网页端一致）。"""
-    if not request.user.is_superuser:
-        return forbidden_response("只有超级用户可以新增品类。")
+    """新增品类（仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以新增品类。")
 
     payload = parse_body(request)
     if payload is None:
@@ -228,9 +229,9 @@ def category_create(request):
 @api_methods(["POST"])
 @api_auth_required
 def category_bulk_create(request):
-    """在指定品类下批量创建子品类（超级用户）。"""
-    if not request.user.is_superuser:
-        return forbidden_response("只有超级用户可以批量新增品类。")
+    """在指定品类下批量创建子品类（仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以批量新增品类。")
 
     payload = parse_body(request)
     if payload is None:
@@ -266,6 +267,8 @@ def category_bulk_create(request):
 @api_auth_required
 def category_edit(request, pk):
     """编辑品类（支持部分字段）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以编辑品类。")
     category = _get_category(pk)
     if category is None:
         return error_response("品类不存在。", 404, "not_found")
@@ -304,6 +307,8 @@ def category_edit(request, pk):
 @api_auth_required
 def category_delete(request, pk):
     """删除品类（硬删除，必须先清空子品类和元件）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以删除品类。")
     category = _get_category(pk)
     if category is None:
         return error_response("品类不存在。", 404, "not_found")
@@ -390,9 +395,9 @@ def component_list(request):
 @api_methods(["POST"])
 @api_auth_required
 def component_create(request):
-    """新增元件（超级用户，与网页端一致）；支持 JSON 或 multipart 上传附件。"""
-    if not request.user.is_superuser:
-        return forbidden_response("只有超级用户可以新增元件。")
+    """新增元件（仓库管理员）；支持 JSON 或 multipart 上传附件。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以新增元件。")
 
     data = _component_form_data(request)
     if data is None:
@@ -413,9 +418,9 @@ def component_create(request):
 @api_methods(["POST"])
 @api_auth_required
 def component_import(request):
-    """批量导入元件（multipart 上传 file，仅超级用户）。"""
-    if not request.user.is_superuser:
-        return forbidden_response("只有超级用户可以批量导入元件。")
+    """批量导入元件（multipart 上传 file，仅仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以批量导入元件。")
 
     uploaded = request.FILES.get("file")
     if uploaded is None:
@@ -432,9 +437,9 @@ def component_import(request):
 @api_methods(["GET"])
 @api_auth_required
 def component_import_template(request):
-    """下载批量导入模板（xlsx，仅超级用户）。"""
-    if not request.user.is_superuser:
-        return forbidden_response("只有超级用户可以下载导入模板。")
+    """下载批量导入模板（xlsx，仅仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以下载导入模板。")
     return import_template_response(build_import_template())
 
 
@@ -442,7 +447,9 @@ def component_import_template(request):
 @api_methods(["POST", "DELETE"])
 @api_auth_required
 def component_bulk_delete(request):
-    """批量停用元件（软删除，支持单个或多个 ID）。"""
+    """批量删除元件（支持单个或多个 ID）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以批量删除元件。")
     payload = parse_body(request) or {}
     raw_ids = payload.get("ids") or payload.get("component_ids") or []
     if isinstance(raw_ids, (int, str)):
@@ -495,6 +502,8 @@ def component_detail(request, pk):
 @api_auth_required
 def component_edit(request, pk):
     """编辑元件；未提交的字段保持原值。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以编辑元件。")
     component = _get_component(pk)
     if component is None:
         return error_response("元件不存在。", 404, "not_found")
@@ -519,6 +528,8 @@ def component_edit(request, pk):
 @api_auth_required
 def component_delete(request, pk):
     """删除元件（直接从数据库移除，历史流水级联删除）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以删除元件。")
     component = _get_component(pk)
     if component is None:
         return error_response("元件不存在。", 404, "not_found")
@@ -585,6 +596,8 @@ def component_stock_records(request, pk):
 @api_auth_required
 def component_stock(request, pk):
     """登记一笔出入库/盘点流水（与网页端规则一致）。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以登记库存变动。")
     component = _get_component(pk)
     if component is None:
         return error_response("元件不存在。", 404, "not_found")

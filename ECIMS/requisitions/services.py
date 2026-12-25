@@ -41,7 +41,8 @@ class ApplyError(Exception):
 
 
 def is_approver(user):
-    return user.is_authenticated and (user.is_staff or user.is_superuser)
+    from accounts.roles import is_approver as role_is_approver
+    return role_is_approver(user)
 
 
 def display_no(apply_obj):

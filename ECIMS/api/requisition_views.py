@@ -4,13 +4,13 @@ from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.views.decorators.csrf import csrf_exempt
 
+from accounts.roles import can_view_all_applications, is_approver, is_ops_admin
 from requisitions.models import ApplyStatus
 from requisitions.services import (
     APPLY_FORMS,
     APPLY_MODELS,
     APPLY_TITLES,
     ApplyError,
-    is_approver,
     review_apply,
     save_new_apply,
 )
@@ -50,6 +50,8 @@ def apply_list(request, kind):
         return error_response("未知申请类型。", 404, "not_found")
 
     if request.method == "POST":
+        if is_ops_admin(request.user):
+            return forbidden_response("运维管理员只读，不能新建申请。")
         payload = parse_body(request)
         if payload is None:
             return error_response("请求体必须是合法的 JSON 对象。", 400, "invalid_json")
@@ -69,7 +71,7 @@ def apply_list(request, kind):
         return json_response(requisition_payload(apply_obj), status=201)
 
     qs = _apply_queryset(kind, model)
-    if not is_approver(request.user):
+    if not can_view_all_applications(request.user):
         qs = qs.filter(applicant=request.user)
 
     status_filter = (request.GET.get("status") or "").strip()
@@ -103,7 +105,7 @@ def apply_detail(request, kind, pk):
     apply_obj = _apply_queryset(kind, model).filter(pk=pk).first()
     if apply_obj is None:
         return error_response("申请单不存在。", 404, "not_found")
-    if not is_approver(request.user) and apply_obj.applicant_id != request.user.pk:
+    if not can_view_all_applications(request.user) and apply_obj.applicant_id != request.user.pk:
         return forbidden_response("只能查看自己的申请。")
     return json_response(requisition_payload(apply_obj))
 
@@ -113,6 +115,8 @@ def apply_detail(request, kind, pk):
 @api_auth_required
 def apply_cancel(request, kind, pk):
     """申请人取消自己待审批的申请。"""
+    if is_ops_admin(request.user):
+        return forbidden_response("运维管理员只读，不能取消申请。")
     model = _kind_model(kind)
     if model is None:
         return error_response("未知申请类型。", 404, "not_found")

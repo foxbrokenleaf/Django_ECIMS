@@ -16,6 +16,7 @@ from boms.importers import (
 )
 from boms.models import Bom
 from boms.services import analyze_bom
+from accounts.roles import is_warehouse_admin
 from boms.xml_importers import (
     MAPPING_FIELDS,
     import_xml_bom,
@@ -60,6 +61,8 @@ def bom_list(request):
 @api_methods(["POST"])
 @api_auth_required
 def bom_import(request):
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以导入 BOM。")
     uploaded = request.FILES.get("file")
     if uploaded is None:
         return error_response("请上传 file 字段（.xlsx/.csv/.xml）。", 400, "missing_file")
@@ -93,6 +96,8 @@ def bom_import(request):
 @api_auth_required
 def bom_import_xml_preview(request):
     """上传 XML，返回行节点/字段路径与建议映射。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以导入 BOM。")
     uploaded = request.FILES.get("file")
     if uploaded is None:
         return error_response("请上传 file 字段（.xml）。", 400, "missing_file")
@@ -118,6 +123,8 @@ def bom_import_xml_preview(request):
 @api_auth_required
 def bom_import_xml(request):
     """按用户提供的 XML 映射导入 BOM。"""
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以导入 BOM。")
     uploaded = request.FILES.get("file")
     if uploaded is None:
         return error_response("请上传 file 字段（.xml）。", 400, "missing_file")
@@ -165,6 +172,8 @@ def bom_import_xml(request):
 @api_methods(["GET"])
 @api_auth_required
 def bom_import_template(request):
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以下载 BOM 导入模板。")
     return xlsx_response(build_bom_template(), BOM_TEMPLATE_FILENAME)
 
 
@@ -182,11 +191,11 @@ def bom_detail(request, pk):
 @api_methods(["POST", "DELETE"])
 @api_auth_required
 def bom_delete(request, pk):
+    if not is_warehouse_admin(request.user):
+        return forbidden_response("只有仓库管理员可以删除 BOM。")
     bom = Bom.objects.filter(pk=pk).first()
     if bom is None:
         return error_response("BOM 不存在。", 404, "not_found")
-    if not (request.user.is_superuser or bom.created_by_id == request.user.pk):
-        return forbidden_response("只能删除自己创建的 BOM。")
 
     name = bom.name
     bom.delete()

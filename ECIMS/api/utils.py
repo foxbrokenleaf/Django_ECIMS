@@ -91,4 +91,5 @@ def paginated(paginator, page_obj, results):
 
 
 def is_approver(user):
-    return bool(user.is_authenticated and (user.is_staff or user.is_superuser))
+    from accounts.roles import is_approver as role_is_approver
+    return bool(role_is_approver(user))

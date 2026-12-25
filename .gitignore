@@ -13,3 +13,6 @@ venv/
 
 # 启动脚本自动生成的 Django 密钥
 .ecims_secret_key
+
+# 系统更新备份
+ECIMS/update_backups/

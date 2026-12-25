@@ -9,7 +9,17 @@ from django.test import TestCase
 from django.urls import reverse
 from openpyxl import Workbook
 
+from accounts.roles import Role, set_role
+
 from .models import Category, Component
+
+
+def create_warehouse_user(username, **extra):
+    user = get_user_model().objects.create_user(
+        username=username, password="test-pass-123", **extra,
+    )
+    set_role(user, Role.WAREHOUSE)
+    return user
 
 
 def build_price_file(rows):
@@ -35,9 +45,8 @@ class PriceImportTests(TestCase):
         cls.user = get_user_model().objects.create_user(
             username="price-user", password="test-pass-123",
         )
-        cls.superuser = get_user_model().objects.create_superuser(
-            username="price-root", email="price@example.com",
-            password="test-pass-123",
+        cls.superuser = create_warehouse_user(
+            "price-root", email="price@example.com",
         )
         cls.category = Category.objects.create(name="电阻")
         cls.first = Component.objects.create(

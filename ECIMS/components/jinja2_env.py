@@ -22,6 +22,17 @@ from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
+from accounts.roles import (
+    can_export_labels,
+    can_view_all_applications,
+    is_approver,
+    is_normal_user,
+    is_ops_admin,
+    is_warehouse_admin,
+    role_badge,
+    role_display,
+)
+
 
 def url(viewname, *args, **kwargs):
     """Jinja2 版的 {% url %}：{{ url('components:component_detail', pk) }}"""
@@ -115,6 +126,14 @@ def environment(**options):
         record_type_badge=record_type_badge,
         querystring=querystring,
         nav_active=nav_active,
+        is_normal_user=is_normal_user,
+        is_warehouse_admin=is_warehouse_admin,
+        is_ops_admin=is_ops_admin,
+        is_approver=is_approver,
+        can_view_all_applications=can_view_all_applications,
+        can_export_labels=can_export_labels,
+        role_display=role_display,
+        role_badge=role_badge,
     )
     # 沿用 Django 过滤器，保证日期、小数与换行渲染与原模板一致
     env.filters.update(

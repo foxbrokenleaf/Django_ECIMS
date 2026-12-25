@@ -106,7 +106,9 @@
                         </a>
                         <ul class="dropdown-menu dropdown-menu-end">
                             <li><a class="dropdown-item" href="{{ url('accounts:dashboard') }}">个人中心</a></li>
+                            {% if is_ops_admin(user) %}
                             <li><a class="dropdown-item" href="/admin/">后台管理</a></li>
+                            {% endif %}
                             <li><hr class="dropdown-divider"></li>
                             <li>
                                 <form method="post" action="{{ url('accounts:logout') }}" class="d-inline">
@@ -167,12 +169,14 @@
                         <i class="bi bi-archive"></i> 存放管理
                     </a>
                 </li>
+                {% if can_export_labels(user) %}
                 <li class="nav-item">
                     <a class="nav-link {{ nav_active('labels:home', 'labels:list', 'labels:scan') }}"
                        href="{{ url('labels:home') }}">
                         <i class="bi bi-file-earmark-excel"></i> 标签导出
                     </a>
                 </li>
+                {% endif %}
                 <li class="nav-item">
                     <a class="nav-link {{ nav_active('boms:bom') }}"
                        href="{{ url('boms:bom_list') }}">
@@ -186,11 +190,19 @@
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link {{ nav_active('accounts:dashboard', 'accounts:user_create', 'accounts:superuser_create') }}"
+                    <a class="nav-link {{ nav_active('accounts:dashboard', 'accounts:user_create') }}"
                        href="{{ url('accounts:dashboard') }}">
                         <i class="bi bi-people"></i> 用户中心
                     </a>
                 </li>
+                {% if is_ops_admin(user) %}
+                <li class="nav-item">
+                    <a class="nav-link {{ nav_active('accounts:system_update') }}"
+                       href="{{ url('accounts:system_update') }}">
+                        <i class="bi bi-cloud-arrow-up"></i> 更新固件
+                    </a>
+                </li>
+                {% endif %}
                 <li class="nav-item">
                     <a class="nav-link {{ nav_active('requisitions:inbound') }}"
                         href="{{ url('requisitions:inbound') }}">

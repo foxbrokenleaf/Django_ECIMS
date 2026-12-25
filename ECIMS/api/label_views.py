@@ -5,12 +5,13 @@
 
 from django.views.decorators.csrf import csrf_exempt
 
+from accounts.roles import can_export_labels
 from components.models import Component
 from labels.exports import build_component_workbook, export_filename, xlsx_response
 from labels.queries import filter_components
 
 from .auth import api_auth_required
-from .utils import api_methods
+from .utils import api_methods, forbidden_response
 
 
 def _export_components(request):
@@ -41,4 +42,6 @@ def _export_components(request):
 @api_auth_required
 def label_export_components(request):
     """按当前筛选条件导出元件标签清单（xlsx，不受分页限制）。"""
+    if not can_export_labels(request.user):
+        return forbidden_response("只有仓库管理员和运维管理员可以导出标签。")
     return _export_components(request)

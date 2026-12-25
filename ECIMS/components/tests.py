@@ -14,10 +14,20 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from openpyxl import Workbook
 
+from accounts.roles import Role, set_role
+
 from . import jinja2_env
 from .forms import ComponentForm
 from .importers import IMPORT_HEADERS
 from .models import Category, Component, StockRecord
+
+
+def create_warehouse_user(username, password="test-pass-123", **extra):
+    user = get_user_model().objects.create_user(
+        username=username, password=password, **extra,
+    )
+    set_role(user, Role.WAREHOUSE)
+    return user
 
 
 def build_import_file(rows, headers=None, filename="components.xlsx"):
@@ -310,9 +320,7 @@ class CategoryListViewTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.user = get_user_model().objects.create_user(
-            username="tester", password="test-pass-123"
-        )
+        cls.user = create_warehouse_user("tester")
         Category.objects.bulk_create([
             Category(name=f"品类{i:02d}", code=f"C{i:03d}")
             for i in range(25)
@@ -381,16 +389,15 @@ class CategoryFormViewTests(TestCase):
         cls.user = get_user_model().objects.create_user(
             username="category-owner", password="test-pass-123"
         )
-        cls.superuser = get_user_model().objects.create_superuser(
-            username="category-root", email="root@example.com", password="test-pass-123"
+        cls.superuser = create_warehouse_user(
+            "category-root", email="root@example.com",
         )
         cls.category = Category.objects.create(name="电阻", code="RES")
 
     def setUp(self):
-        self.client.force_login(self.user)
+        self.client.force_login(self.superuser)
 
     def test_create_page_renders(self):
-        self.client.force_login(self.superuser)
         response = self.client.get(reverse("components:category_create"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "新增品类")
@@ -509,10 +516,12 @@ class CategoryFormViewTests(TestCase):
         )
 
     def test_normal_user_cannot_open_create_page(self):
+        self.client.force_login(self.user)
         response = self.client.get(reverse("components:category_create"))
         self.assertEqual(response.status_code, 403)
 
     def test_normal_user_cannot_create_category(self):
+        self.client.force_login(self.user)
         response = self.client.post(
             reverse("components:category_create"), {"name": "电容", "code": "CAP"}
         )
@@ -520,6 +529,7 @@ class CategoryFormViewTests(TestCase):
         self.assertFalse(Category.objects.filter(name="电容").exists())
 
     def test_create_entry_hidden_from_normal_user(self):
+        self.client.force_login(self.user)
         response = self.client.get(reverse("components:category_list"))
         self.assertNotContains(response, "新增品类")
         self.assertNotContains(response, reverse("components:category_create"))
@@ -592,9 +602,8 @@ class CategoryTreeViewTests(TestCase):
         cls.user = get_user_model().objects.create_user(
             username="tree-user", password="test-pass-123",
         )
-        cls.superuser = get_user_model().objects.create_superuser(
-            username="tree-root", email="tree@example.com",
-            password="test-pass-123",
+        cls.superuser = create_warehouse_user(
+            "tree-root", email="tree@example.com",
         )
         cls.root = Category.objects.create(name="无源元件")
         cls.middle = Category.objects.create(name="二极管", parent=cls.root)
@@ -636,8 +645,11 @@ class CategoryTreeViewTests(TestCase):
             response,
             reverse("components:category_create") + f"?parent={self.root.pk}",
         )
-        self.assertContains(
+        self.assertNotContains(
             response, reverse("components:category_edit", args=[self.leaf.pk]),
+        )
+        self.assertNotContains(
+            response, reverse("components:category_delete", args=[self.leaf.pk]),
         )
 
     def test_tree_has_collapse_and_expand_controls(self):
@@ -705,8 +717,8 @@ class ComponentViewTests(TestCase):
         cls.user = get_user_model().objects.create_user(
             username="engineer", password="test-pass-123"
         )
-        cls.superuser = get_user_model().objects.create_superuser(
-            username="engineer-root", email="root@example.com", password="test-pass-123"
+        cls.superuser = create_warehouse_user(
+            "engineer-root", email="root@example.com",
         )
         cls.root = Category.objects.create(name="电阻", code="RES")
         cls.child = Category.objects.create(name="贴片电阻", code="RES-SMD", parent=cls.root)
@@ -724,7 +736,7 @@ class ComponentViewTests(TestCase):
         )
 
     def setUp(self):
-        self.client.force_login(self.user)
+        self.client.force_login(self.superuser)
 
     def form_data(self, **overrides):
         data = {
@@ -1155,10 +1167,12 @@ class ComponentViewTests(TestCase):
         self.assertEqual(str(component.uid), manual_uid)
 
     def test_normal_user_cannot_open_create_page(self):
+        self.client.force_login(self.user)
         response = self.client.get(reverse("components:component_create"))
         self.assertEqual(response.status_code, 403)
 
     def test_normal_user_cannot_create_component(self):
+        self.client.force_login(self.user)
         response = self.client.post(
             reverse("components:component_create"), self.form_data()
         )
@@ -1166,6 +1180,7 @@ class ComponentViewTests(TestCase):
         self.assertFalse(Component.objects.filter(model_number="RC0603-4K7").exists())
 
     def test_create_entry_hidden_from_normal_user(self):
+        self.client.force_login(self.user)
         response = self.client.get(reverse("components:component_list"))
         self.assertNotContains(response, "新增元件")
         self.assertNotContains(response, reverse("components:component_create"))
@@ -1175,6 +1190,46 @@ class ComponentViewTests(TestCase):
         response = self.client.get(reverse("components:component_list"))
         self.assertContains(response, "新增元件")
         self.assertContains(response, reverse("components:component_create"))
+
+    def test_normal_user_cannot_modify_components(self):
+        self.client.force_login(self.user)
+        self.assertEqual(
+            self.client.get(
+                reverse("components:component_edit", args=[self.resistor.pk]),
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("components:component_delete", args=[self.resistor.pk]),
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("components:component_stock", args=[self.resistor.pk]),
+                {"record_type": "IN", "quantity": 1},
+            ).status_code,
+            403,
+        )
+
+    def test_ops_admin_can_read_but_cannot_modify_components(self):
+        ops = get_user_model().objects.create_superuser(
+            "component-ops", "ops@example.com", "test-pass-123",
+        )
+        self.client.force_login(ops)
+        self.assertEqual(
+            self.client.get(reverse("components:component_list")).status_code, 200,
+        )
+        self.assertEqual(
+            self.client.get(reverse("components:component_create")).status_code, 403,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("components:component_edit", args=[self.resistor.pk]),
+            ).status_code,
+            403,
+        )
 
     def test_delete_confirm_page_renders(self):
         response = self.client.get(
@@ -1353,9 +1408,8 @@ class ComponentImportViewTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.superuser = get_user_model().objects.create_superuser(
-            username="import-root", email="import@example.com",
-            password="test-pass-123",
+        cls.superuser = create_warehouse_user(
+            "import-root", email="import@example.com",
         )
         cls.user = get_user_model().objects.create_user(
             username="import-user", password="test-pass-123",
@@ -1418,9 +1472,7 @@ class ComponentBulkDeleteViewTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.user = get_user_model().objects.create_user(
-            username="bulk-user", password="test-pass-123",
-        )
+        cls.user = create_warehouse_user("bulk-user")
         cls.category = Category.objects.create(name="批量测试品类")
         cls.first = Component.objects.create(
             name="批量元件一", model_number="BULK-DEL-1", category=cls.category,

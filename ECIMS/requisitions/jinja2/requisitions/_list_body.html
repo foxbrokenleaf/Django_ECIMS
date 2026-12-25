@@ -11,10 +11,18 @@
     {% endif %}
     {{ title }}
   </h5>
+  {% if not is_ops_admin(user) %}
   <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#createModal">
     <i class="bi bi-plus-lg"></i> 新建申请
   </button>
+  {% endif %}
 </div>
+
+{% if is_ops_admin(user) %}
+<div class="alert alert-info py-2 small">
+  <i class="bi bi-info-circle me-1"></i>运维管理员为只读模式：可查看全部申请，不能新建、审批或取消。
+</div>
+{% endif %}
 
 <form class="mb-3 d-flex gap-2" method="get">
   <select name="status" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
@@ -100,7 +108,7 @@
                   <input type="hidden" name="action" value="reject">
                   <button class="btn btn-outline-danger btn-sm" title="驳回 {{ a.apply_no }}">驳回</button>
                 </form>
-              {% elif a.applicant_id == request.user.pk %}
+              {% elif a.applicant_id == request.user.pk and not is_ops_admin(user) %}
                 <form method="post" action="{{ url('requisitions:cancel', kind, a.pk) }}" class="d-inline">
                   {{ csrf_input }}
                   <button class="btn btn-outline-secondary btn-sm">取消</button>
@@ -151,6 +159,7 @@
 {% endif %}
 
 {# 新建申请 Modal #}
+{% if not is_ops_admin(user) %}
 <div class="modal fade" id="createModal" tabindex="-1">
   <div class="modal-dialog">
     <form class="modal-content" method="post">
@@ -203,3 +212,4 @@
     </form>
   </div>
 </div>
+{% endif %}

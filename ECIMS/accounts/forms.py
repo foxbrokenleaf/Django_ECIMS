@@ -1,13 +1,16 @@
 """accounts 应用表单：登录与用户创建。
 
-表单只负责校验输入，真正的用户落库在视图中调用
-``User.objects.create_user()`` / ``User.objects.create_superuser()`` 完成。
+表单只负责校验输入，真正的用户落库由 ``accounts.roles.create_user_with_role()``
+按账户类型创建并同步 Django 后台标记。
 """
 
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+
+from .models import UserProfile
+from .updater import MAX_UPDATE_BYTES, UPDATE_SUFFIXES
 
 User = get_user_model()
 
@@ -50,7 +53,7 @@ class LoginForm(BootstrapFormMixin, forms.Form):
 
 
 class UserCreateForm(BootstrapFormMixin, forms.Form):
-    """创建用户表单，普通用户与超级用户共用。"""
+    """创建用户表单，可选择账户类型。"""
 
     username = forms.CharField(
         label="用户名",
@@ -58,6 +61,12 @@ class UserCreateForm(BootstrapFormMixin, forms.Form):
         help_text="150 个字符以内，可使用字母、数字和 @/./+/-/_",
     )
     email = forms.EmailField(label="邮箱", required=False)
+    account_type = forms.ChoiceField(
+        label="账户类型",
+        choices=UserProfile.Role.choices,
+        initial=UserProfile.Role.NORMAL,
+        help_text="普通用户：只读查询与申请；仓库管理员：业务维护与审批；运维管理员：用户与系统管理",
+    )
     password1 = forms.CharField(
         label="密码",
         widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
@@ -87,3 +96,40 @@ class UserCreateForm(BootstrapFormMixin, forms.Form):
             except ValidationError as exc:
                 self.add_error("password1", exc)
         return cleaned
+
+
+class SystemUpdateForm(forms.Form):
+    """上传更新包并执行系统更新。"""
+
+    package = forms.FileField(
+        label="更新包",
+        help_text="支持 .zip / .tar.gz / .tgz；请使用 ECIMS clean 部署包",
+    )
+    install_requirements = forms.BooleanField(
+        label="同时安装 requirements.txt 依赖",
+        required=False,
+        initial=True,
+    )
+    run_migrations = forms.BooleanField(
+        label="更新后执行数据库迁移",
+        required=False,
+        initial=True,
+    )
+    auto_restart = forms.BooleanField(
+        label="更新完成后自动重启服务（Linux + serve.py）",
+        required=False,
+        initial=True,
+    )
+    confirm = forms.BooleanField(
+        label="我确认已备份数据，并了解更新只会替换程序文件，不会覆盖数据库和 media",
+        required=True,
+    )
+
+    def clean_package(self):
+        package = self.cleaned_data.get("package")
+        name = (getattr(package, "name", "") or "").lower()
+        if not name.endswith(UPDATE_SUFFIXES):
+            raise ValidationError("仅支持 .zip、.tar.gz 或 .tgz 更新包。")
+        if package is not None and package.size > MAX_UPDATE_BYTES:
+            raise ValidationError("更新包不能超过 100MB。")
+        return package

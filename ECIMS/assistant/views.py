@@ -5,6 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
+from accounts.roles import is_warehouse_admin
 from components.forms import ComponentForm
 from components.services import create_component_from_form, find_category_by_path
 from components.models import Category
@@ -73,8 +74,8 @@ def ai_chat(request):
 @login_required
 def ai_add_component(request):
     """通过 AI 描述生成元件草稿，用户确认后才写入库存。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以通过 AI 添加元件。")
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以通过 AI 添加元件。")
 
     mode = "describe"
     form = None

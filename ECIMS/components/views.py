@@ -13,6 +13,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
+from accounts.roles import is_warehouse_admin
+
 from .forms import ComponentForm, StockAdjustForm
 from .importers import (
     MAX_IMPORT_ROWS,
@@ -311,9 +313,9 @@ def _category_form_context(
 
 @login_required
 def category_create(request):
-    """新增品类：仅超级用户可操作。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以新增品类。")
+    """新增品类：仅仓库管理员可操作。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以新增品类。")
 
     parent_id = request.POST.get("parent") or request.GET.get("parent") or ""
     parent_path = request.POST.get("parent_path") or ""
@@ -357,9 +359,9 @@ def category_create(request):
 
 @login_required
 def category_bulk_create(request):
-    """在指定品类下批量创建子品类（仅超级用户）。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以批量新增品类。")
+    """在指定品类下批量创建子品类（仅仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以批量新增品类。")
 
     parent_id = request.POST.get("parent") or request.GET.get("parent") or ""
     names_text = request.POST.get("names", "")
@@ -409,6 +411,8 @@ def category_bulk_create(request):
 
 @login_required
 def category_edit(request, pk):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以编辑品类。")
     category = get_object_or_404(Category, pk=pk)
     name = category.name
     description = category.description
@@ -455,6 +459,8 @@ def category_edit(request, pk):
 
 @login_required
 def category_delete(request, pk):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以删除品类。")
     category = get_object_or_404(Category, pk=pk)
     if request.method == "POST":
         name = category.name
@@ -622,9 +628,9 @@ def stock_record_list(request):
 
 @login_required
 def component_import(request):
-    """批量导入元件（xlsx/csv，仅超级用户）。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以批量导入元件。")
+    """批量导入元件（xlsx/csv，仅仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以批量导入元件。")
 
     result = None
     if request.method == "POST":
@@ -655,17 +661,17 @@ def component_import(request):
 
 @login_required
 def component_import_template(request):
-    """下载批量导入模板（仅超级用户）。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以下载导入模板。")
+    """下载批量导入模板（仅仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以下载导入模板。")
     return xlsx_response(build_import_template())
 
 
 @login_required
 def component_price_import(request):
-    """按元件 UID 导入参考单价（仅超级用户）。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以导入参考单价。")
+    """按元件 UID 导入参考单价（仅仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以导入参考单价。")
 
     result = None
     if request.method == "POST":
@@ -696,9 +702,9 @@ def component_price_import(request):
 
 @login_required
 def component_price_import_template(request):
-    """下载按 UID 导入参考单价的模板（仅超级用户）。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以下载单价导入模板。")
+    """下载按 UID 导入参考单价的模板（仅仓库管理员）。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以下载单价导入模板。")
     return price_xlsx_response(build_price_template())
 
 
@@ -716,9 +722,9 @@ def component_detail(request, pk):
 
 @login_required
 def component_create(request):
-    """新增元件：仅超级用户可操作。"""
-    if not request.user.is_superuser:
-        raise PermissionDenied("只有超级用户可以新增元件。")
+    """新增元件：仅仓库管理员可操作。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以新增元件。")
 
     if request.method == "POST":
         form = ComponentForm(request.POST, request.FILES)
@@ -737,6 +743,8 @@ def component_create(request):
 
 @login_required
 def component_edit(request, pk):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以编辑元件。")
     component = get_object_or_404(Component, pk=pk)
     if request.method == "POST":
         form = ComponentForm(request.POST, request.FILES, instance=component)
@@ -756,6 +764,8 @@ def component_edit(request, pk):
 
 @login_required
 def component_delete(request, pk):
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以删除元件。")
     component = get_object_or_404(Component, pk=pk)
     if request.method == "POST":
         name = component.name
@@ -777,6 +787,8 @@ def component_delete(request, pk):
 @require_POST
 def component_bulk_delete(request):
     """批量删除元件（直接从数据库移除）。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以批量删除元件。")
     ids = [
         int(value) for value in request.POST.getlist("component_ids")
         if str(value).isdigit()
@@ -811,6 +823,11 @@ def component_bulk_delete(request):
 @require_POST
 def component_price(request, pk):
     """列表页内联修改参考单价。"""
+    if not is_warehouse_admin(request.user):
+        return JsonResponse({
+            "ok": False,
+            "error": "只有仓库管理员可以修改参考单价。",
+        }, status=403)
     component = get_object_or_404(Component, pk=pk)
     raw = (request.POST.get("price") or "").strip()
     try:
@@ -837,6 +854,8 @@ def component_price(request, pk):
 @require_POST
 def component_stock(request, pk):
     """登记一笔出入库/盘点流水，并同步更新元件冗余库存字段。"""
+    if not is_warehouse_admin(request.user):
+        raise PermissionDenied("只有仓库管理员可以登记库存变动。")
     component = get_object_or_404(Component, pk=pk)
     form = StockAdjustForm(request.POST, component=component)
 

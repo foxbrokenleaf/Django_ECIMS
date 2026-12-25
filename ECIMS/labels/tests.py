@@ -9,11 +9,18 @@ from django.test import TestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
+from accounts.roles import Role, set_role
 from components.models import Category, Component
 
 from .exports import COMPONENT_EXPORT_COLUMNS, XLSX_CONTENT_TYPE
 
 User = get_user_model()
+
+
+def create_warehouse_user(username):
+    user = User.objects.create_user(username=username, password="pw12345678")
+    set_role(user, Role.WAREHOUSE)
+    return user
 
 
 class LabelExportPageTests(TestCase):
@@ -32,7 +39,7 @@ class LabelExportPageTests(TestCase):
         )
 
     def setUp(self):
-        self.user = User.objects.create_user("tester", password="pw12345678")
+        self.user = create_warehouse_user("tester")
         self.client.force_login(self.user)
 
     def test_home_requires_login(self):
@@ -40,6 +47,11 @@ class LabelExportPageTests(TestCase):
         response = self.client.get(reverse("labels:home"))
         self.assertEqual(response.status_code, 302)
         self.assertIn("/accounts/login/", response["Location"])
+
+    def test_normal_user_cannot_export_labels(self):
+        normal = User.objects.create_user("label-normal", password="pw12345678")
+        self.client.force_login(normal)
+        self.assertEqual(self.client.get(reverse("labels:home")).status_code, 403)
 
     def test_home_is_export_page_not_print_page(self):
         response = self.client.get(reverse("labels:home"))
@@ -131,9 +143,7 @@ class LabelListTests(TestCase):
         )
 
     def setUp(self):
-        self.user = User.objects.create_user(
-            "list-user", password="pw12345678",
-        )
+        self.user = create_warehouse_user("list-user")
         self.client.force_login(self.user)
 
     def test_home_shows_list_entry_and_add_button(self):
@@ -230,7 +240,7 @@ class LabelExportTests(TestCase):
         )
 
     def setUp(self):
-        self.user = User.objects.create_user("exporter", password="pw12345678")
+        self.user = create_warehouse_user("exporter")
         self.client.force_login(self.user)
 
     @staticmethod

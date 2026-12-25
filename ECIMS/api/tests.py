@@ -17,6 +17,7 @@ from assistant.services import AIConfigError
 from boms.importers import BOM_HEADERS
 from boms.models import Bom
 from components.importers import IMPORT_HEADERS
+from accounts.roles import Role, set_role
 from components.models import Category, Component, StockRecord
 from requisitions.models import ApplyStatus, InboundApply, OutboundApply
 
@@ -92,6 +93,10 @@ class ApiTestBase(TestCase):
         cls.superuser = User.objects.create_superuser(
             username="api-root", email="root@example.com", password="test-pass-123",
         )
+        cls.warehouse = User.objects.create_user(
+            username="api-warehouse", password="test-pass-123",
+        )
+        set_role(cls.warehouse, Role.WAREHOUSE)
         cls.category = Category.objects.create(name="电阻", code="RES-API")
         cls.component = Component.objects.create(
             name="贴片电阻 10kΩ", model_number="RC0603-10K",
@@ -359,7 +364,7 @@ class ComponentApiTests(ApiTestBase):
 
 class StockApiTests(ApiTestBase):
     def setUp(self):
-        self.token = self.obtain_token()
+        self.token = self.obtain_token("api-warehouse")
 
     def post_stock(self, payload, component=None):
         component = component or self.component
@@ -385,7 +390,7 @@ class StockApiTests(ApiTestBase):
 
         record = self.component.stock_records.get()
         self.assertEqual(record.remark, "补货")
-        self.assertEqual(record.operator, self.user)
+        self.assertEqual(record.operator, self.warehouse)
 
     def test_stock_out_stores_negative_quantity(self):
         response = self.post_stock({"record_type": "OUT", "quantity": 5})
@@ -478,7 +483,7 @@ class ComponentWriteApiTests(ApiTestBase):
     """元件/品类的新增、编辑、删除接口。"""
 
     def setUp(self):
-        self.super_token = self.obtain_token("api-root")
+        self.super_token = self.obtain_token("api-warehouse")
 
     def payload(self, **overrides):
         data = {
@@ -508,7 +513,7 @@ class ComponentWriteApiTests(ApiTestBase):
         self.assertEqual(payload["uid"], manual_uid)
         self.assertEqual(payload["stock_quantity"], 12)
         self.assertEqual(payload["extra_specs"], {"温度系数": "±50ppm"})
-        self.assertEqual(payload["created_by"], "api-root")
+        self.assertEqual(payload["created_by"], "api-warehouse")
 
         component = Component.objects.get(pk=payload["id"])
         record = component.stock_records.get()
@@ -527,6 +532,14 @@ class ComponentWriteApiTests(ApiTestBase):
         response = self.json_request(
             "post", "api:component_create",
             self.payload(), token=self.obtain_token(),
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], "forbidden")
+
+    def test_ops_admin_cannot_create_component(self):
+        response = self.json_request(
+            "post", "api:component_create",
+            self.payload(), token=self.obtain_token("api-root"),
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "forbidden")
@@ -569,7 +582,7 @@ class ComponentWriteApiTests(ApiTestBase):
         response = self.json_request(
             "patch", "api:component_edit",
             {"name": "改名后的电阻", "stock_quantity": 999},
-            token=self.obtain_token(), args=[self.component.pk],
+            token=self.super_token, args=[self.component.pk],
         )
         payload = response.json()
 
@@ -583,7 +596,7 @@ class ComponentWriteApiTests(ApiTestBase):
         response = self.json_request(
             "patch", "api:component_edit",
             {"uid": "99999999-8888-7777-6666-555555555555"},
-            token=self.obtain_token(), args=[self.component.pk],
+            token=self.super_token, args=[self.component.pk],
         )
         self.assertEqual(response.status_code, 200)
         self.component.refresh_from_db()
@@ -592,7 +605,7 @@ class ComponentWriteApiTests(ApiTestBase):
     def test_delete_component_removes_from_database(self):
         response = self.json_request(
             "post", "api:component_delete", {},
-            token=self.obtain_token(), args=[self.component.pk],
+            token=self.super_token, args=[self.component.pk],
         )
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Component.objects.filter(pk=self.component.pk).exists())
@@ -603,7 +616,7 @@ class ComponentWriteApiTests(ApiTestBase):
         )
         response = self.json_request(
             "post", "api:component_delete", {},
-            token=self.obtain_token(), args=[self.component.pk],
+            token=self.super_token, args=[self.component.pk],
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["code"], "protected")
@@ -648,7 +661,7 @@ class ComponentWriteApiTests(ApiTestBase):
         response = self.json_request(
             "post", "api:component_bulk_delete",
             {"ids": [self.component.pk]},
-            token=self.obtain_token(),
+            token=self.super_token,
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["deleted"], 1)
@@ -657,7 +670,7 @@ class ComponentWriteApiTests(ApiTestBase):
 
 class CategoryWriteApiTests(ApiTestBase):
     def setUp(self):
-        self.super_token = self.obtain_token("api-root")
+        self.super_token = self.obtain_token("api-warehouse")
 
     def test_create_category_and_detail(self):
         response = self.json_request(
@@ -790,7 +803,7 @@ class CategoryWriteApiTests(ApiTestBase):
 class RequisitionApiTests(ApiTestBase):
     def setUp(self):
         self.user_token = self.obtain_token()
-        self.super_token = self.obtain_token("api-root")
+        self.super_token = self.obtain_token("api-warehouse")
 
     def create_inbound(self, token=None, **overrides):
         payload = {
@@ -832,6 +845,11 @@ class RequisitionApiTests(ApiTestBase):
         )
         self.assertEqual(response.json()["count"], 2)
 
+    def test_ops_admin_cannot_create_apply(self):
+        response = self.create_inbound(token=self.obtain_token("api-root"))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], "forbidden")
+
     def test_cancel_own_pending_apply(self):
         apply_obj = InboundApply.objects.create(
             applicant=self.user, component=self.component, quantity=1,
@@ -854,6 +872,16 @@ class RequisitionApiTests(ApiTestBase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_ops_admin_cannot_cancel_own_apply(self):
+        apply_obj = InboundApply.objects.create(
+            applicant=self.superuser, component=self.component, quantity=1,
+        )
+        response = self.json_request(
+            "post", "api:requisition_cancel", {},
+            token=self.obtain_token("api-root"), args=["inbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 403)
+
     def test_review_requires_approver(self):
         apply_obj = InboundApply.objects.create(
             applicant=self.user, component=self.component, quantity=1,
@@ -861,6 +889,16 @@ class RequisitionApiTests(ApiTestBase):
         response = self.json_request(
             "post", "api:requisition_review", {"action": "approve"},
             token=self.user_token, args=["inbound", apply_obj.pk],
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_ops_admin_cannot_approve(self):
+        apply_obj = InboundApply.objects.create(
+            applicant=self.user, component=self.component, quantity=1,
+        )
+        response = self.json_request(
+            "post", "api:requisition_review", {"action": "approve"},
+            token=self.obtain_token("api-root"), args=["inbound", apply_obj.pk],
         )
         self.assertEqual(response.status_code, 403)
 
@@ -1000,6 +1038,12 @@ class UserApiTests(ApiTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertGreaterEqual(payload["count"], 2)
 
+    def test_warehouse_admin_cannot_manage_users(self):
+        response = self.json_request(
+            "get", "api:user_list", token=self.obtain_token("api-warehouse"),
+        )
+        self.assertEqual(response.status_code, 403)
+
     def test_create_user_and_login(self):
         response = self.json_request(
             "post", "api:user_list",
@@ -1008,9 +1052,21 @@ class UserApiTests(ApiTestBase):
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["username"], "mobile-user")
+        self.assertEqual(response.json()["role"], "normal")
 
         login = self.login("mobile-user", "mobile-pass-123")
         self.assertEqual(login.status_code, 200)
+
+    def test_create_warehouse_user(self):
+        response = self.json_request(
+            "post", "api:user_list",
+            {"username": "mobile-warehouse", "password": "mobile-pass-123",
+             "account_type": "warehouse"},
+            token=self.super_token,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["role"], "warehouse")
+        self.assertFalse(response.json()["is_superuser"])
 
     def test_create_user_duplicate_name(self):
         response = self.json_request(
@@ -1029,6 +1085,7 @@ class UserApiTests(ApiTestBase):
         )
         self.assertEqual(response.status_code, 201)
         self.assertTrue(response.json()["is_superuser"])
+        self.assertEqual(response.json()["role"], "ops")
 
     def test_dashboard(self):
         response = self.json_request(
@@ -1044,7 +1101,14 @@ class LabelExportApiTests(ApiTestBase):
     """标签打印已移除，仅保留元件标签清单导出接口。"""
 
     def setUp(self):
-        self.token = self.obtain_token()
+        self.token = self.obtain_token("api-warehouse")
+
+    def test_ops_admin_can_export_labels(self):
+        response = self.client.get(
+            reverse("api:label_export_components"),
+            headers=self.auth_headers(self.obtain_token("api-root")),
+        )
+        self.assertEqual(response.status_code, 200)
 
     def test_export_components_xlsx(self):
         response = self.client.get(
@@ -1089,7 +1153,7 @@ class LabelExportApiTests(ApiTestBase):
 
 class BomApiTests(ApiTestBase):
     def setUp(self):
-        self.token = self.obtain_token()
+        self.token = self.obtain_token("api-warehouse")
 
     def import_bom(self):
         upload = build_bom_file([

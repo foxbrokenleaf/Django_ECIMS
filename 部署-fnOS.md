@@ -5,11 +5,24 @@
 
 ## 1. 两种安装包
 
-- **full**：包含 `ECIMS/db.sqlite3` 和 `ECIMS/media/`，保留现有数据、用户、AI 配置和附件；
+- **full**：包含打包时项目目录中的 `ECIMS/db.sqlite3` 和 `ECIMS/media/`；
 - **clean**：不包含数据库和上传文件，适合全新安装，需要重新创建管理员和配置 AI。
 
+> 当前仓库构建的 full 包是在本地数据库清空后生成的，里面的 `db.sqlite3` 是**空库**，
+> 只适合全新测试部署。替换飞牛上正在运行、需要保留数据的 ECIMS 时，请使用 clean 包并
+> 迁移旧数据库和 media，见第 13 节。
+>
 > full 包的数据库包含用户密码哈希、AI API Key（如果有）等敏感信息，请勿公开传输或随意分享。
 > 正式使用前建议更换 `SECRET_KEY`，并限制数据库文件访问权限。
+
+需要重新生成部署包时，在项目根目录执行：
+
+```bash
+python make_package.py
+```
+
+脚本会在 `dist/` 生成当前日期的 full / clean 的 tar.gz 与 zip，并更新
+`dist/SHA256SUMS.txt`。
 
 ## 2. 准备 Python 3.11
 
@@ -29,7 +42,7 @@ python3 --version
 
 ```bash
 cd /vol1/1000
-tar -xzf ECIMS-fnOS-full-20261222.tar.gz
+tar -xzf ECIMS-fnOS-full-20261225.tar.gz
 cd Django_ECIMS
 chmod +x start.sh
 ```
@@ -313,3 +326,166 @@ export ECIMS_TRUSTED_PROXY="172.18.0.2"
 - 数据库内有 AI API Key，禁止公开 `db.sqlite3`；
 - 映射公网时只开放 443（和证书需要的 80），不要在公网开放 8000；
 - 如使用 Cloudflare，建议开启 Cloudflare Access 或至少设置 WAF/登录限流。
+
+## 13. 替换现有 fnOS 实例（保留数据）
+
+假设当前安装在 `/vol1/1000/Django_ECIMS`，后台服务名为 `ecims`；
+如果路径或服务名不同，请替换对应命令。
+
+> **不要用 full 包直接覆盖正在运行的生产实例。** 本仓库当前 full 包里的数据库是空的，
+> 覆盖后原有用户、元件、AI 配置都会丢失。替换时使用 clean 包，再把旧数据库和 media
+> 迁移到新目录。下面的操作会保留完整旧目录作为回滚备份。
+
+### 13.1 先确认运行方式
+
+```bash
+# 查看 systemd 服务（如果你是用 systemd 管理的）
+sudo systemctl status ecims
+
+# 如果不是 systemd，查看服务进程
+ps -ef | grep '[s]erve.py'
+```
+
+### 13.2 停止服务并备份旧目录
+
+```bash
+sudo systemctl stop ecims
+# 如果不是 systemd，则在 fnOS 任务/进程管理器中停止 start.sh 对应的进程
+
+cd /vol1/1000
+STAMP=$(date +%Y%m%d-%H%M%S)
+mv Django_ECIMS "Django_ECIMS-old-$STAMP"
+```
+
+`Django_ECIMS-old-$STAMP` 就是完整回滚备份。确认新版本正常前不要删除它。
+
+### 13.3 解压 clean 包
+
+把 clean 包上传到 fnOS（例如 `/vol1/1000/`）后执行：
+
+```bash
+cd /vol1/1000
+tar -xzf ECIMS-fnOS-clean-20261225.tar.gz
+chmod +x Django_ECIMS/start.sh
+```
+
+解压后会得到新的 `/vol1/1000/Django_ECIMS`。
+
+### 13.4 迁移旧数据库、media、密钥与证书
+
+```bash
+cd /vol1/1000
+OLD="Django_ECIMS-old-$STAMP"
+NEW="Django_ECIMS"
+
+# 数据库：最重要，必须保留
+cp -a "$OLD/ECIMS/db.sqlite3" "$NEW/ECIMS/db.sqlite3"
+
+# 上传的附件、数据手册等
+cp -a "$OLD/ECIMS/media/." "$NEW/ECIMS/media/"
+
+# start.sh 自动生成的 SECRET_KEY（如果存在）
+if [ -f "$OLD/.ecims_secret_key" ]; then
+    cp -a "$OLD/.ecims_secret_key" "$NEW/.ecims_secret_key"
+fi
+
+# HTTPS 证书目录（如果存在；clean 包默认不包含证书）
+if [ -d "$OLD/ECIMS/certs" ]; then
+    cp -a "$OLD/ECIMS/certs" "$NEW/ECIMS/certs"
+fi
+```
+
+如果旧版本使用 systemd，环境变量（`Environment=...`）保持不变即可，因为路径仍是
+`/vol1/1000/Django_ECIMS`。如果环境变量写在启动脚本外层的 shell/systemd 配置中，
+确认它们仍然生效。
+
+`.venv` 不在安装包中，可以重新创建：
+
+```bash
+cd /vol1/1000/Django_ECIMS
+python3.11 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+```
+
+也可以把旧目录的 `.venv` 复制回来（旧路径与新路径相同，通常可继续使用），再执行一次
+`pip install -r requirements.txt` 补齐依赖。
+
+### 13.5 检查并迁移数据库
+
+```bash
+cd /vol1/1000/Django_ECIMS/ECIMS
+../.venv/bin/python manage.py check
+../.venv/bin/python manage.py migrate --noinput
+```
+
+### 13.6 启动并验证
+
+```bash
+sudo systemctl start ecims
+sudo systemctl status ecims --no-pager
+journalctl -u ecims -n 100 --no-pager
+```
+
+如果你不是用 systemd，而是用 `start.sh`：
+
+```bash
+cd /vol1/1000/Django_ECIMS
+ECIMS_PYTHON=/usr/bin/python3.11 ./start.sh
+```
+
+验证：
+
+1. 访问 `http://<fnOS IP>:8000/`，应该显示登录页，而不是 `/accounts/setup/`；
+2. 登录后检查元件、库存流水、申请单、AI 配置和 `/labels/` 标签导出；
+3. 旧版本用户和 AI 配置应保留（它们都在 `db.sqlite3` 中）；
+4. 新版本不再有标签打印入口，只保留标签导出。
+
+> 如果访问后跳到 `/accounts/setup/`，说明数据库没有正确迁移（或数据库中没有用户）。
+> 请立即停止服务，按 13.7 回滚，不要在新库上创建管理员。
+
+### 13.7 回滚到旧版本
+
+```bash
+sudo systemctl stop ecims
+cd /vol1/1000
+
+# 保留失败的新版本，便于排查
+mv Django_ECIMS "Django_ECIMS-failed-$STAMP"
+
+# 恢复旧版本（包含旧数据库、media、.venv 和配置）
+mv "Django_ECIMS-old-$STAMP" Django_ECIMS
+
+sudo systemctl start ecims
+```
+
+回滚后确认旧版本可以正常登录和访问。排查完问题后，再从 clean 包重新部署。
+
+### 13.8 后续更新：使用网页“更新固件”
+
+完成首次替换、系统运行的是包含“更新固件”功能的版本后，后续更新不再需要 SSH 手工替换：
+
+1. 运维管理员登录 ECIMS；
+2. 打开侧边栏「更新固件」或访问 `/accounts/update/`；
+3. 上传 `dist/` 中新的 clean 部署包（`.zip` / `.tar.gz` / `.tgz`）；
+4. 确认后系统会自动备份程序与数据库、替换代码、安装依赖、迁移数据库并检查新代码；
+5. 在 Linux + `serve.py` 环境下默认自动重启；如果未自动重启，页面会提示手动执行：
+
+```bash
+sudo systemctl restart django-app-ECIMS.service
+```
+
+更新不会覆盖 `ECIMS/db.sqlite3`、`ECIMS/media/`、`ECIMS/certs/` 和 `.ecims_secret_key`。
+备份保存在 `ECIMS/update_backups/<时间>/`。
+
+首次升级到包含账户类型的版本后必须执行 `manage.py migrate`（网页更新默认会执行）：
+旧的 Django 超级用户会变为“运维管理员”，旧的 `is_staff` 用户会变为“仓库管理员”，
+其余用户变为“普通用户”。以后由运维管理员在用户中心创建普通用户、仓库管理员或运维管理员；
+仓库管理员负责库存、申请审批、标签和 BOM，运维管理员在业务页面只读。
+
+### 13.9 只更新代码、暂时保留旧目录结构
+
+如果不想更换整个目录，也可以在停服并备份后，把 clean 包解压到临时目录，只复制
+`ECIMS/` 中新增/修改的代码、`start.sh`、`requirements.txt` 和文档到现有目录，
+**千万不要覆盖**现有的 `ECIMS/db.sqlite3` 和 `ECIMS/media/`。由于旧目录中会残留已经删除的
+标签打印相关文件（如旧 `labels/forms.py`、`labels/services.py`），完整目录替换并迁移
+数据的方式更干净、更容易验证和回滚，推荐优先使用 13.1～13.7。

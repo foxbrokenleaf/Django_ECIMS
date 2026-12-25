@@ -30,9 +30,11 @@
         <a href="{{ url('components:storage_container_list') }}" class="btn btn-light border">
             <i class="bi bi-list-ul me-1"></i> 容器管理
         </a>
+        {% if is_warehouse_admin(user) %}
         <a href="{{ url('components:storage_container_create') }}" class="btn btn-primary">
             <i class="bi bi-plus-lg me-1"></i> 新建容器
         </a>
+        {% endif %}
     </div>
 </div>
 
@@ -59,9 +61,11 @@
             <a href="{{ url('components:storage_container_list') }}" class="btn btn-sm btn-light border">
                 查看容器列表
             </a>
+            {% if is_warehouse_admin(user) %}
             <a href="{{ url('components:storage_container_create') }}" class="btn btn-sm btn-primary">
                 新建容器
             </a>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -82,6 +86,7 @@
                class="btn btn-sm btn-outline-success">
                 <i class="bi bi-file-earmark-excel"></i> 导出 Excel
             </a>
+            {% if is_warehouse_admin(user) %}
             <a href="{{ url('components:storage_container_edit', container.pk) }}"
                class="btn btn-sm btn-light border">
                 <i class="bi bi-pencil"></i> 编辑容器
@@ -90,6 +95,7 @@
                class="btn btn-sm btn-light border text-danger">
                 <i class="bi bi-trash3"></i> 删除容器
             </a>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -157,7 +163,7 @@
                     <table class="table table-sm table-hover mb-0">
                         <thead>
                             <tr class="table-light">
-                                <th style="width: 34px;"></th>
+                                <th style="width: 34px;{% if not is_warehouse_admin(user) %}display:none{% endif %}"></th>
                                 <th>元件</th>
                                 <th>封装</th>
                                 <th>当前容器</th>
@@ -166,10 +172,12 @@
                         <tbody>
                             {% for component in left_page %}
                             <tr class="storage-left-row" data-component-id="{{ component.pk }}"
-                                title="双击把该元件放入当前容器">
-                                <td>
+                                title="{% if is_warehouse_admin(user) %}双击把该元件放入当前容器{% endif %}">
+                                <td{% if not is_warehouse_admin(user) %} style="display:none"{% endif %}>
+                                    {% if is_warehouse_admin(user) %}
                                     <input type="checkbox" class="form-check-input"
                                            name="left_ids" value="{{ component.pk }}">
+                                    {% endif %}
                                 </td>
                                 <td>
                                     <div class="fw-medium">{{ component.name }}</div>
@@ -211,6 +219,7 @@
             </div>
         </div>
 
+        {% if is_warehouse_admin(user) %}
         <div class="col-lg-2 d-flex flex-column justify-content-center gap-2 storage-transfer">
             <button type="submit" class="btn btn-sm btn-primary"
                     formmethod="post"
@@ -237,8 +246,9 @@
                 <i class="bi bi-chevron-double-left"></i> 全部
             </button>
         </div>
+        {% endif %}
 
-        <div class="col-lg-5">
+        <div class="{% if is_warehouse_admin(user) %}col-lg-5{% else %}col-lg-7{% endif %}">
             <div class="card border-0 shadow-sm storage-pane">
                 <div class="card-header bg-white py-2 d-flex justify-content-between">
                     <span class="fw-semibold">
@@ -250,7 +260,7 @@
                     <table class="table table-sm table-hover mb-0">
                         <thead>
                             <tr class="table-light">
-                                <th style="width: 34px;"></th>
+                                <th style="width: 34px;{% if not is_warehouse_admin(user) %}display:none{% endif %}"></th>
                                 <th>元件</th>
                                 <th>封装</th>
                                 <th>库存</th>
@@ -259,9 +269,11 @@
                         <tbody>
                             {% for component in right_page %}
                             <tr>
-                                <td>
+                                <td{% if not is_warehouse_admin(user) %} style="display:none"{% endif %}>
+                                    {% if is_warehouse_admin(user) %}
                                     <input type="checkbox" class="form-check-input"
                                            name="right_ids" value="{{ component.pk }}">
+                                    {% endif %}
                                 </td>
                                 <td>
                                     <div class="fw-medium">{{ component.name }}</div>
@@ -305,7 +317,7 @@
 
 {% endif %}
 
-{% if container %}
+{% if container and is_warehouse_admin(user) %}
 <form id="singleMoveForm" method="post"
       action="{{ url('components:storage_assign') }}" class="d-none">
     {{ csrf_input }}
